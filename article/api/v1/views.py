@@ -27,5 +27,5 @@ class CreditViewSet(viewsets.ModelViewSet):
         queryset = models.Credit.objects.select_related("contrib_person")
         pid = self.request.query_params.get("pid", None)
         if pid is not None:
-            queryset = queryset.filter(contrib_person__article__pid_v3=pid)
+            queryset = queryset.filter(contrib_person__article__pid_v2=pid)
         return queryset
