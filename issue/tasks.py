@@ -585,3 +585,46 @@ def task_update_issues_from_amissue(
         
         # Re-raise para que o Celery possa tratar a exceção adequadamente
         raise
+
+@celery_app.task(bind=True, name="task_create_missing_am_issues")
+def task_create_missing_am_issues(
+    self,
+    user_id=None,
+    username=None,
+    collection_acron_list=None,
+    journal_acron_list=None,
+):
+    """
+    Cria AMIssue (PID legado) para fascículos de coleções novas
+    (platform_status="new") que ainda não o têm.
+
+    Args:
+        user_id: ID do usuário
+        username: Nome do usuário
+        collection_acron_list: Restringe a estas coleções (somente as "new")
+        journal_acron_list: Restringe a estes periódicos (journal_acron)
+
+    Returns:
+        dict: {acron3: {"created": n, "skipped": n, "errors": n}}
+    """
+    try:
+        user = _get_user(request=self.request, user_id=user_id, username=username)
+        return controller.create_missing_am_issues(
+            user,
+            collection_acron_list=collection_acron_list,
+            journal_acron_list=journal_acron_list,
+        )
+    except Exception as e:
+        exc_type, exc_value, exc_traceback = sys.exc_info()
+        UnexpectedEvent.create(
+            exception=e,
+            exc_traceback=exc_traceback,
+            detail={
+                "task": "task_create_missing_am_issues",
+                "collection_acron_list": collection_acron_list,
+                "journal_acron_list": journal_acron_list,
+                "user_id": user_id,
+                "username": username,
+            },
+        )
+        raise
