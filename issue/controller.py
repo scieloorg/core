@@ -218,3 +218,63 @@ def bulk_export_issues_to_articlemeta(
             },
         )
         raise
+
+def create_missing_am_issues(user, collection_acron_list=None, journal_acron_list=None):
+    """
+    Cria AMIssue (PID legado) para fascículos de coleções novas
+    (platform_status="new"), que não têm PID do site clássico.
+
+    Fascículos criados antes de o cadastro gerar o AMIssue ficaram sem
+    PID; aqui é gerado o PID somente das coleções que ainda não o têm.
+    PID existente nunca é recalculado.
+    """
+    from collection.models import Collection
+
+    collections = Collection.objects.filter(platform_status="new")
+    if collection_acron_list:
+        if not isinstance(collection_acron_list, (list, tuple)):
+            collection_acron_list = [collection_acron_list]
+        collections = collections.filter(acron3__in=collection_acron_list)
+
+    if journal_acron_list and not isinstance(journal_acron_list, (list, tuple)):
+        journal_acron_list = [journal_acron_list]
+
+    result = {}
+    for collection in collections:
+        stats = {"created": 0, "skipped": 0, "errors": 0}
+        result[collection.acron3] = stats
+
+        params = {"journal__scielojournal__collection": collection}
+        if journal_acron_list:
+            params["journal__scielojournal__journal_acron__in"] = journal_acron_list
+        issues = (
+            Issue.objects.filter(**params)
+            .exclude(legacy_issue__collection=collection)
+            .select_related("journal")
+            .distinct()
+            # ordem estável: em colisão de sufixo, o mais antigo fica com o menor PID
+            .order_by("journal_id", "year", "created", "id")
+        )
+        for issue in issues.iterator():
+            try:
+                issue.create_legacy_keys(
+                    user, force_update=True, collections=[collection]
+                )
+                if issue.legacy_issue.filter(collection=collection).exists():
+                    stats["created"] += 1
+                else:
+                    # sem issn_scielo ou sem ano
+                    stats["skipped"] += 1
+            except Exception as e:
+                stats["errors"] += 1
+                exc_type, exc_value, exc_traceback = sys.exc_info()
+                UnexpectedEvent.create(
+                    exception=e,
+                    exc_traceback=exc_traceback,
+                    detail={
+                        "operation": "create_missing_am_issues",
+                        "collection": collection.acron3,
+                        "issue": str(issue),
+                    },
+                )
+    return result
