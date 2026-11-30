@@ -33,6 +33,7 @@ from article.models import (
     ArticleFunding,
     ContribCollab,
     ContribPerson,
+    Credit,
     DataAvailabilityStatement,
     DocumentAbstract,
     DocumentTitle,
@@ -648,6 +649,34 @@ def create_or_update_abstract(xmltree, user, article, item, errors):
     return data
 
 
+def credit_role(role):
+    """Return the CRediT URL when packtools role content-type is a known role."""
+    content_type = role.get("content-type")
+    if not content_type:
+        return None
+    if not content_type.endswith("/"):
+        content_type += "/"
+    if content_type in Credit.Role.values:
+        return content_type
+    return None
+
+
+def create_credits(user, contrib_person, contrib_roles):
+    """Persist Credit rows from packtools contrib_role items."""
+    credits = []
+    for item in contrib_roles or ():
+        value = credit_role(item)
+        if value is None:
+            continue
+        credit, _created = Credit.objects.get_or_create(
+            contrib_person=contrib_person,
+            role=value,
+            defaults={"creator": user},
+        )
+        credits.append(credit)
+    return credits
+
+
 def create_or_update_contrib_persons(xmltree, article, user, item, errors):
     """
     Extrai e cria contribuidores (ContribPerson) a partir do XML.
@@ -710,6 +739,7 @@ def create_or_update_contrib_persons(xmltree, article, user, item, errors):
                         email=author.get("email"),
                         affiliation=None,
                     )
+                    create_credits(user, obj, author.get("contrib_role"))
                     data.append(obj)
                 else:
                     # When an author has multiple affiliations in XML, we create one
@@ -744,6 +774,7 @@ def create_or_update_contrib_persons(xmltree, article, user, item, errors):
                             email=email,
                             affiliation=affiliation,
                         )
+                        create_credits(user, obj, author.get("contrib_role"))
                         data.append(obj)
             except Exception as e:
                 add_error(
