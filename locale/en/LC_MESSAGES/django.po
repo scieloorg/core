@@ -5487,3 +5487,8 @@ msgstr "Online publication year"
 #: report/templates/report/visual_element_totals.html
 msgid "Clear"
 msgstr "Clear"
+
+#: issue/wagtail_hooks.py:81
+#, python-format
+msgid "Issue saved, but it could not be associated with its collections: %s"
+msgstr ""
