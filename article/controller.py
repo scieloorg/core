@@ -10,6 +10,7 @@ from packtools.sps.formats.am import am
 from article.models import Article, ArticleExporter, ArticleFunding, ArticleSource
 from article import choices
 from collection.models import Collection
+from core.exceptions import LegacyKeysExportNotAllowedError
 from core.mongodb import write_item
 from core.utils.harvesters import AMHarvester, OPACHarvester
 from institution.models import Sponsor
@@ -79,12 +80,15 @@ def export_article_to_articlemeta(
         events.append(
             f"export_article_to_articlemeta: {article}, collections: {collection_acron_list}, force_update: {force_update}"
         )
-        legacy_keys_items = list(article.get_legacy_keys(
-            collection_acron_list, is_active=True
-        ))
+        try:
+            legacy_keys_items = article.get_legacy_keys(
+                collection_acron_list, is_active=True, allow_export_to_am=True
+            )
+        except LegacyKeysExportNotAllowedError as e:
+            # bloqueio intencional, não é falha
+            logging.info(e)
+            return
         events.append(f"Legacy keys to process: {legacy_keys_items}")
-        if not legacy_keys_items:
-            raise ValueError("No legacy keys found for article")
 
         external_data = {
             "created_at": article.created.strftime("%Y-%m-%d"),
