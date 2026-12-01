@@ -3,6 +3,7 @@ import logging
 import sys
 import traceback
 
+from core.exceptions import LegacyKeysExportNotAllowedError
 from core.mongodb import write_item
 from core.utils import date_utils
 from journal.models import Journal, JournalExporter
@@ -25,22 +26,15 @@ def export_journal_to_articlemeta(
         logging.info(
             f"export_journal_to_articlemeta: {journal}, collections: {collection_acron_list}, force_update: {force_update}"
         )
-        legacy_keys_items = list(journal.get_legacy_keys(
-            collection_acron_list, is_active=True
-        ))
-        logging.info(f"Legacy keys to process: {legacy_keys_items}")
-        if not legacy_keys_items:
-            UnexpectedEvent.create(
-                exception=ValueError("No legacy keys found for journal"),
-                detail={
-                    "operation": "export_journal_to_articlemeta",
-                    "journal": str(journal),
-                    "collection_acron_list": collection_acron_list,
-                    "force_update": force_update,
-                    "events": events,
-                },
+        try:
+            legacy_keys_items = journal.get_legacy_keys(
+                collection_acron_list, is_active=True, allow_export_to_am=True
             )
+        except LegacyKeysExportNotAllowedError as e:
+            # bloqueio intencional, não é falha
+            logging.info(e)
             return
+        logging.info(f"Legacy keys to process: {legacy_keys_items}")
         for legacy_keys in legacy_keys_items:
             try:
                 exporter = None
