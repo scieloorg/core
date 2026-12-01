@@ -7,7 +7,7 @@ from datetime import datetime
 from django.contrib.auth import get_user_model
 from django.core.validators import RegexValidator
 from django.db import IntegrityError, models
-from django.db.models import Prefetch, Q
+from django.db.models import Exists, OuterRef, Prefetch, Q
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 from modelcluster.fields import ParentalKey
@@ -20,6 +20,7 @@ from wagtail.models.sites import Site
 
 from collection.models import Collection
 from core.choices import MONTHS, LICENSE_TYPES
+from core.exceptions import LegacyKeysExportNotAllowedError, LegacyKeysNotFoundError
 from core.forms import CoreAdminModelForm
 from core.models import (
     BaseExporter,
@@ -1026,27 +1027,44 @@ class Journal(CommonControlField, ClusterableModel):
         for item in self.scielojournal_set.select_related("collection").filter(**params):
             yield item.collection
 
-    def get_legacy_keys(self, collection_acron_list=None, is_active=None):
+    def get_legacy_keys(self, collection_acron_list=None, is_active=None, allow_export_to_am=None):
+        """
+        Retorna legacy_keys de SciELOJournal, um por coleção.
+
+        A exportação do periódico na coleção está bloqueada se o AMJournal
+        correspondente tem allow_export_to_am=False; periódico sem AMJournal
+        (criado no core) pode ser exportado.
+
+        Raises:
+            LegacyKeysNotFoundError: sem SciELOJournal nas coleções solicitadas
+            LegacyKeysExportNotAllowedError: allow_export_to_am=True e a
+                exportação está bloqueada em todas as coleções solicitadas
+        """
         params = {}
         if collection_acron_list:
             params["collection__acron3__in"] = collection_acron_list
         if is_active:
             params["collection__is_active"] = bool(is_active)
+        items = self.scielojournal_set.select_related("collection").filter(
+            **params
+        ).exclude(collection__isnull=True)
+        if not items.exists():
+            raise LegacyKeysNotFoundError(self, collection_acron_list, is_active)
+        if allow_export_to_am is not None:
+            items = items.annotate(
+                am_export_blocked=Exists(
+                    AMJournal.objects.filter(
+                        collection=OuterRef("collection"),
+                        pid=OuterRef("issn_scielo"),
+                        allow_export_to_am=False,
+                    )
+                )
+            ).filter(am_export_blocked=not allow_export_to_am)
+            if allow_export_to_am and not items.exists():
+                raise LegacyKeysExportNotAllowedError(self, collection_acron_list)
         data = {}
-        for item in self.scielojournal_set.select_related("collection").filter(**params):
+        for item in items:
             data[item.collection.acron3] = item.legacy_keys
-        if not data:
-            UnexpectedEvent.create(
-                exception=ValueError("No legacy keys found for journal"),
-                detail={
-                    "operation": "Journal.get_legacy_keys",
-                    "journal": str(self),
-                    "collection_acron_list": collection_acron_list,
-                    "is_active": is_active,
-                    "params": params,
-                    "scielojournal_count": self.scielojournal_set.count(),
-                },
-            )
         return list(data.values())
 
     def _add_institution_history(
@@ -2265,6 +2283,10 @@ class SciELOJournal(CommonControlField, ClusterableModel, SocialNetwork):
             "scielo_url": self.scielo_url,
             "owner": self.owner_name,
         }
+
+    @property
+    def pid(self):
+        return self.issn_scielo
 
 
 class JournalParallelTitle(TextWithLang):
