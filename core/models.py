@@ -4,6 +4,7 @@ import os
 import logging
 from datetime import datetime
 
+from django.utils import timezone
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, models
 from django.db.models import Case, IntegerField, Value, When
@@ -17,6 +18,7 @@ from wagtail.snippets.models import register_snippet
 from wagtailautocomplete.edit_handlers import AutocompletePanel
 
 from core import choices
+from core.exceptions import LegacyKeysExportNotAllowedError, LegacyKeysNotFoundError
 from core.forms import CoreAdminModelForm
 from core.utils.utils import language_iso
 
@@ -1256,11 +1258,33 @@ class BaseLegacyRecord(CommonControlField):
         null=True,
         blank=True,
     )
+    # True ou None (default): a importação do ArticleMeta atualiza o registro.
+    # False: registro criado ou editado no core; a importação do ArticleMeta
+    # não sobrescreve os dados do registro.
+    allow_import_from_am = models.BooleanField(
+        _("Allow import from ArticleMeta"),
+        null=True,
+        blank=True,
+        default=None,
+        help_text=_(
+            "If No, data harvested from ArticleMeta does not update this record"
+        ),
+    )
+    # Permite bloquear / desbloquear a exportação do registro para o
+    # ArticleMeta. Somente registros criados no core (ex.: Issue criado pelo
+    # formulário) são criados com True; os demais dependem de liberação
+    allow_export_to_am = models.BooleanField(
+        _("Allow export to ArticleMeta"),
+        default=False,
+        help_text=_("If unchecked, this record is not exported to ArticleMeta"),
+    )
     base_form_class = CoreAdminModelForm
 
     panels = [
         AutocompletePanel("collection"),
         FieldPanel("pid"),
+        FieldPanel("allow_import_from_am"),
+        FieldPanel("allow_export_to_am"),
         FieldPanel("status"),
         FieldPanel("processing_date"),
         FieldPanel("url"),
@@ -1291,12 +1315,61 @@ class BaseLegacyRecord(CommonControlField):
             return cls.objects.filter(pid=pid, collection=collection).order_by("-updated").first()
 
     @classmethod
-    def create(cls, pid, collection, data=None, user=None, url=None, processing_date=None, status=None, new_record=None):
+    def complete_am_flags(cls, user=None, collection_acron_list=None):
+        """
+        Preenche allow_import_from_am e allow_export_to_am conforme o
+        platform_status da coleção do registro (sobrescreve valores atuais):
+
+        - platform_status="new": registro criado no core, não existe no
+          ArticleMeta: allow_import_from_am=False, allow_export_to_am=True
+        - demais: registro obtido do ArticleMeta:
+          allow_import_from_am=True, allow_export_to_am=False
+          (exceto registro com allow_import_from_am=False, criado ou editado
+          no core, que não é alterado)
+
+        Returns:
+            dict: quantidade de registros atualizados por regra
+        """
+        items = cls.objects.all()
+        if collection_acron_list:
+            items = items.filter(collection__acron3__in=collection_acron_list)
+        control = {"updated": timezone.now()}
+        if user:
+            control["updated_by"] = user
+        new = items.filter(collection__platform_status="new").update(
+            allow_import_from_am=False, allow_export_to_am=True, **control
+        )
+        others = items.exclude(collection__platform_status="new").exclude(allow_import_from_am=False).update(
+            allow_import_from_am=True, allow_export_to_am=False, **control
+        )
+        return {"new": new, "others": others}
+
+    @classmethod
+    def mark_as_managed_in_core(cls, items, user=None):
+        """
+        Registros (queryset) criados ou editados no core:
+        allow_import_from_am=False, allow_export_to_am=True
+        """
+        control = {"updated": timezone.now()}
+        if user:
+            control["updated_by"] = user
+        return items.update(allow_import_from_am=False, allow_export_to_am=True, **control)
+
+    def _set_flags(self, allow_import_from_am=None, allow_export_to_am=None):
+        # None mantém o valor atual (ou o default do campo, na criação)
+        if allow_import_from_am is not None:
+            self.allow_import_from_am = bool(allow_import_from_am)
+        if allow_export_to_am is not None:
+            self.allow_export_to_am = bool(allow_export_to_am)
+
+    @classmethod
+    def create(cls, pid, collection, data=None, user=None, url=None, processing_date=None, status=None, new_record=None, allow_import_from_am=None, allow_export_to_am=None):
         if not pid or not collection or not user:
             raise ValueError(f"{cls.__name__} create requires pid {pid}, collection {collection}, user {user}")
         obj = cls()
         obj.pid = pid
         obj.collection = collection
+        obj._set_flags(allow_import_from_am, allow_export_to_am)
         if url:
             obj.url = url
         if status:
@@ -1313,17 +1386,41 @@ class BaseLegacyRecord(CommonControlField):
 
     @classmethod
     def create_or_update(cls, pid, collection, data=None, user=None, url=None, status=None, processing_date=None, force_update=None, new_record=None):
+        """
+        Política de atualização de registro existente:
+
+        - registro novo (importação): allow_import_from_am=True,
+          allow_export_to_am=False
+        - allow_import_from_am=False: url, data, status, processing_date
+          (dados provenientes do ArticleMeta) e as flags não são alterados,
+          nem com force_update; somente new_record pode ser alterado
+        - allow_import_from_am=True ou None: recebe allow_import_from_am=True e
+          allow_export_to_am=False; ignora a
+          atualização somente se o processing_date é o mesmo, o registro já
+          está completo (url e data) e não há force_update
+        """
         try:
             obj = cls.get(pid=pid, collection=collection)
             obj.updated_by = user
         except cls.DoesNotExist:
-            return cls.create(pid, collection, data, user, url=url, processing_date=processing_date, status=status, new_record=new_record)
+            return cls.create(pid, collection, data, user, url=url, processing_date=processing_date, status=status, new_record=new_record, allow_import_from_am=True, allow_export_to_am=False)
         except cls.MultipleObjectsReturned:
             obj = cls.objects.filter(pid=pid, collection=collection).order_by("-updated").first()
             obj.updated_by = user
 
+        if new_record is not None:
+            obj.new_record = new_record
+
+        if obj.allow_import_from_am is False:
+            obj.save()
+            return obj
+
+        obj._set_flags(allow_import_from_am=True, allow_export_to_am=False)
+
         if processing_date and processing_date == obj.processing_date:
-            if not force_update:
+            # só ignora se o registro já está completo (url e data)
+            if not force_update and obj.url and obj.data:
+                obj.save()
                 return obj
 
         if url:
@@ -1334,10 +1431,39 @@ class BaseLegacyRecord(CommonControlField):
             obj.status = status or "todo"
         if processing_date:
             obj.processing_date = processing_date
-        if new_record is not None:
-            obj.new_record = new_record
         obj.save()
         return obj
+
+    @staticmethod
+    def select_legacy_keys(
+        obj, records, collection_acron_list=None, is_active=None, allow_export_to_am=None
+    ):
+        """
+        Retorna legacy_keys de records (queryset de AM* de obj), um por coleção.
+
+        Raises:
+            LegacyKeysNotFoundError: obj não tem AM* nas coleções solicitadas
+            LegacyKeysExportNotAllowedError: allow_export_to_am=True e nenhum
+                AM* das coleções solicitadas permite exportação
+        """
+        params = {}
+        if collection_acron_list:
+            params["collection__acron3__in"] = collection_acron_list
+        if is_active:
+            params["collection__is_active"] = bool(is_active)
+        items = records.select_related("collection").filter(**params).exclude(
+            collection__isnull=True
+        )
+        if not items.exists():
+            raise LegacyKeysNotFoundError(obj, collection_acron_list, is_active)
+        if allow_export_to_am is not None:
+            items = items.filter(allow_export_to_am=bool(allow_export_to_am))
+            if allow_export_to_am and not items.exists():
+                raise LegacyKeysExportNotAllowedError(obj, collection_acron_list)
+        data = {}
+        for item in items:
+            data[item.collection.acron3] = item.legacy_keys
+        return list(data.values())
 
     @property
     def legacy_keys(self):
