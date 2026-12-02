@@ -347,12 +347,15 @@ class ArticlemetaIssueFormatter:
 
         self._format_issn_with_type(issn_print, issn_electronic)
         self._format_issn_code_title(issn_print, issn_electronic)
-        self._format_code(issn_scielo)
+        self._format_code()
 
-    def _format_code(self, issn_scielo):
-        """Informações de código"""
-        if self.obj.year and self.obj.order:
-            code = f"{issn_scielo}{self.obj.year}{self.obj.issue_pid_suffix}"
+    def _format_code(self):
+        """Código (PID) do fascículo registrado no AMIssue da coleção"""
+        am_issue = self.obj.legacy_issue.filter(
+            collection=self.scielo_journal.collection
+        ).first()
+        if am_issue:
+            code = am_issue.pid
             self.result["code"] = code
             self.result["issue"]["code"] = code
             add_to_result("v880", code, self.result["issue"])
