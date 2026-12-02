@@ -3259,7 +3259,7 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
         return self
 
 
-class Credit(CommonControlField):
+class Credit(models.Model):
     """CRediT role of a ContribPerson."""
 
     class Role(models.TextChoices):
@@ -3336,8 +3336,6 @@ class Credit(CommonControlField):
         AutocompletePanel("contrib_person"),
         FieldPanel("role"),
     ]
-
-    base_form_class = CoreAdminModelForm
 
     class Meta:
         unique_together = [("contrib_person", "role")]

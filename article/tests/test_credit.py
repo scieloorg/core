@@ -62,18 +62,15 @@ class CreditCreateTest(ArticleTestMixin, TestCase):
         created, created_flag = Credit.objects.get_or_create(
             contrib_person=self.person,
             role=Credit.Role.CONCEPTUALIZATION,
-            defaults={"creator": self.user},
         )
         again, again_flag = Credit.objects.get_or_create(
             contrib_person=self.person,
             role=Credit.Role.CONCEPTUALIZATION,
-            defaults={"creator": self.user},
         )
         self.assertTrue(created_flag)
         self.assertFalse(again_flag)
         self.assertEqual(created.role, CONCEPTUALIZATION)
         self.assertEqual(created.get_role_display(), "Conceptualization")
-        self.assertEqual(created.creator, self.user)
         self.assertEqual(again.id, created.id)
         self.assertEqual(self.person.credits.count(), 1)
 
@@ -120,12 +117,10 @@ class CreditAPITest(ArticleTestMixin, TestCase):
             last_name="Lima",
         )
         Credit.objects.create(
-            creator=self.user,
             contrib_person=person,
             role=Credit.Role.CONCEPTUALIZATION,
         )
         Credit.objects.create(
-            creator=self.user,
             contrib_person=other_person,
             role=Credit.Role.SOFTWARE,
         )

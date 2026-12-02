@@ -661,7 +661,7 @@ def credit_role(role):
     return None
 
 
-def create_credits(user, contrib_person, contrib_roles):
+def create_credits(contrib_person, contrib_roles):
     """Persist Credit rows from packtools contrib_role items."""
     credits = []
     for item in contrib_roles or ():
@@ -671,7 +671,6 @@ def create_credits(user, contrib_person, contrib_roles):
         credit, _created = Credit.objects.get_or_create(
             contrib_person=contrib_person,
             role=value,
-            defaults={"creator": user},
         )
         credits.append(credit)
     return credits
@@ -739,7 +738,7 @@ def create_or_update_contrib_persons(xmltree, article, user, item, errors):
                         email=author.get("email"),
                         affiliation=None,
                     )
-                    create_credits(user, obj, author.get("contrib_role"))
+                    create_credits(obj, author.get("contrib_role"))
                     data.append(obj)
                 else:
                     # When an author has multiple affiliations in XML, we create one
@@ -774,7 +773,7 @@ def create_or_update_contrib_persons(xmltree, article, user, item, errors):
                             email=email,
                             affiliation=affiliation,
                         )
-                        create_credits(user, obj, author.get("contrib_role"))
+                        create_credits(obj, author.get("contrib_role"))
                         data.append(obj)
             except Exception as e:
                 add_error(
