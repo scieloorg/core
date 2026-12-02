@@ -9,7 +9,6 @@ from wagtail.fields import RichTextField
 from wagtail.models import Orderable
 from wagtailautocomplete.edit_handlers import AutocompletePanel
 
-from core.forms import CoreAdminModelForm
 from core.models import (
     BaseExporter,
     BaseLegacyRecord,
@@ -23,6 +22,7 @@ from core.utils.date_utils import get_date_range
 from journal.models import Journal, JournalTableOfContents
 from location.models import City
 from .exceptions import IssueLegacyKeyConflictError
+from .forms import IssueForm
 from .utils.extract_digits import _get_digits
 from tracker.models import UnexpectedEvent
 
@@ -121,7 +121,7 @@ class Issue(CommonControlField, ClusterableModel):
     def autocomplete_label(self):
         return str(self)
 
-    base_form_class = CoreAdminModelForm
+    base_form_class = IssueForm
 
     panels_issue = [
         AutocompletePanel("journal"),
