@@ -110,6 +110,21 @@ class IssueAdminSnippetViewSet(SnippetViewSet):
     add_to_settings_menu = False
     exclude_from_explorer = False
 
+    def get_edit_handler_for_update(self):
+        """
+        Edit handler usado apenas no IssueEditView (definido no modelo em
+        Issue.edit_handler_for_update).
+        """
+        return self.model.edit_handler_for_update.bind_to_model(self.model)
+
+    def get_edit_view_kwargs(self, **kwargs):
+        edit_handler = self.get_edit_handler_for_update()
+        return super().get_edit_view_kwargs(
+            panel=edit_handler,
+            form_class=edit_handler.get_form_class(),
+            **kwargs,
+        )
+
     list_display = (
         "short_identification",
         "journal",

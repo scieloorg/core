@@ -23,6 +23,7 @@ from journal.models import Journal, JournalTableOfContents
 from location.models import City
 from .exceptions import IssueLegacyKeyConflictError
 from .forms import IssueForm
+from .panels import LegacyIssuesPanel
 from .utils.extract_digits import _get_digits
 from tracker.models import UnexpectedEvent
 
@@ -160,6 +161,32 @@ class Issue(CommonControlField, ClusterableModel):
             ObjectList(panels_operation, heading=_("Operation")),
             ObjectList(panels_bibl, heading=_("Bibliographic Strip")),
             ObjectList(panels_table_of_contents, heading=_("Sections")),
+        ]
+    )
+
+    # Usado somente na edição (IssueEditView): journal, volume, number e
+    # supplement ficam somente leitura (campos read_only são excluídos do
+    # form, então não são alterados no POST) e a aba Collections lista os
+    # AMIssue vinculados.
+    panels_issue_for_update = [
+        AutocompletePanel("journal", read_only=True),
+        FieldPanel("volume", read_only=True),
+        FieldPanel("number", read_only=True),
+        FieldPanel("supplement", read_only=True),
+        InlinePanel("issue_title", label=_("Issue title")),
+    ]
+
+    panels_collections = [
+        LegacyIssuesPanel(heading=_("Legacy issues")),
+    ]
+
+    edit_handler_for_update = TabbedInterface(
+        [
+            ObjectList(panels_issue_for_update, heading=_("Issue")),
+            ObjectList(panels_operation, heading=_("Operation")),
+            ObjectList(panels_bibl, heading=_("Bibliographic Strip")),
+            ObjectList(panels_table_of_contents, heading=_("Sections")),
+            ObjectList(panels_collections, heading=_("Collections")),
         ]
     )
 
