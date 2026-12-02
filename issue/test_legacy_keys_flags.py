@@ -14,6 +14,7 @@ from core.exceptions import LegacyKeysExportNotAllowedError, LegacyKeysNotFoundE
 from core.users.models import User
 from issue.controller import export_issue_to_articlemeta
 from issue.exceptions import IssueLegacyKeyConflictError
+from issue.formats.articlemeta_format import ArticlemetaIssueFormatter
 from issue.models import AMIssue, Issue
 from issue.wagtail_hooks import register_issue_legacy_keys
 from journal.models import AMJournal, Journal, SciELOJournal
@@ -427,3 +428,18 @@ class IssueManagedInCoreTest(LegacyKeysFlagsTestMixin, TestCase):
                 for item in self.issue.legacy_issue.all()
             },
         )
+
+    def test_articlemeta_format_uses_am_issue_pid(self):
+        # ano alterado depois do registro do AMIssue: a exportação usa o PID
+        # registrado, e não um PID montado com o ano atual
+        collection = self.add_collection("new", "1516-635X", platform_status="new")
+        self.issue.create_legacy_keys(self.user)
+        pid = self.issue.legacy_issue.get(collection=collection).pid
+        self.issue.year = str(int(self.issue.year) + 1)
+        self.issue.save()
+
+        formatter = ArticlemetaIssueFormatter(self.issue, "new")
+        formatter._format_code()
+
+        self.assertEqual(pid, formatter.result["code"])
+        self.assertEqual(pid, formatter.result["issue"]["code"])
