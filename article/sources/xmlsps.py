@@ -654,6 +654,8 @@ def credit_role(role):
     content_type = role.get("content-type")
     if not content_type:
         return None
+    if content_type.startswith("http://"):
+        content_type = "https://" + content_type[len("http://") :]
     if not content_type.endswith("/"):
         content_type += "/"
     if content_type in Credit.Role.values:
@@ -693,11 +695,6 @@ def create_or_update_contrib_persons(xmltree, article, user, item, errors):
     Returns:
         list: Lista de objetos ContribPerson criados
     """
-    article_lang = None
-    try:
-        article_lang = ArticleAndSubArticles(xmltree=xmltree).main_lang
-    except Exception as e:
-        add_error(errors, "create_or_update_contrib_persons.get_main_lang", e)
 
     data = []
     try:

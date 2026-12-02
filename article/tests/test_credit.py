@@ -40,6 +40,13 @@ class CreditRoleTest(TestCase):
         role = {"content-type": CONCEPTUALIZATION.rstrip("/"), "text": "Conceptualization"}
         self.assertEqual(credit_role(role), CONCEPTUALIZATION)
 
+    def test_http_content_type_returns_https_url(self):
+        role = {
+            "content-type": CONCEPTUALIZATION.replace("https://", "http://"),
+            "text": "Conceptualization",
+        }
+        self.assertEqual(credit_role(role), CONCEPTUALIZATION)
+
     def test_missing_content_type_returns_none(self):
         self.assertIsNone(credit_role({"text": "Conceptualization"}))
 
@@ -50,7 +57,9 @@ class CreditRoleTest(TestCase):
 class CreditCreateTest(ArticleTestMixin, TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="credit-user", password="x")
-        self.article = self.make_article(user=self.user, pid_v3="credit-article-v3")
+        self.article = self.make_article(user=self.user)
+        self.article.pid_v2 = "S0000-00002010000100001"
+        self.article.save(update_fields=["pid_v2"])
         self.person = ContribPerson.create(
             user=self.user,
             article=self.article,
@@ -78,7 +87,9 @@ class CreditCreateTest(ArticleTestMixin, TestCase):
 class CreditLoadTest(ArticleTestMixin, TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="credit-load-user", password="x")
-        self.article = self.make_article(user=self.user, pid_v3="credit-load-v3")
+        self.article = self.make_article(user=self.user)
+        self.article.pid_v2 = "S0000-00002010000100001"
+        self.article.save(update_fields=["pid_v2"])
 
     def test_load_creates_credit_from_packtools_role(self):
         xmltree = etree.fromstring(CONTRIB_XML.encode())
@@ -87,7 +98,7 @@ class CreditLoadTest(ArticleTestMixin, TestCase):
             xmltree=xmltree,
             article=self.article,
             user=self.user,
-            item=self.article.pid_v3,
+            item=self.article.pid_v2,
             errors=errors,
         )
         self.assertEqual(errors, [])
@@ -101,8 +112,12 @@ class CreditLoadTest(ArticleTestMixin, TestCase):
 class CreditAPITest(ArticleTestMixin, TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="credit-api-user", password="x")
-        self.article = self.make_article(user=self.user, pid_v3="credit-api-v3")
-        self.other = self.make_article(user=self.user, pid_v3="credit-other-v3")
+        self.article = self.make_article(user=self.user)
+        self.article.pid_v2 = "S0000-00002010000100001"
+        self.article.save(update_fields=["pid_v2"])
+        self.other = self.make_article(user=self.user)
+        self.other.pid_v2 = "S0000-00002010000100002"
+        self.other.save(update_fields=["pid_v2"])
         person = ContribPerson.create(
             user=self.user,
             article=self.article,
@@ -127,7 +142,7 @@ class CreditAPITest(ArticleTestMixin, TestCase):
         self.client = APIClient()
 
     def test_filter_by_pid_returns_article_credits(self):
-        response = self.client.get("/api/v1/credit/", {"pid": self.article.pid_v3})
+        response = self.client.get("/api/v1/credit/", {"pid": self.article.pid_v2})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["count"], 1)
         item = response.data["results"][0]
