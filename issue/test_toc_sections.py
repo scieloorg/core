@@ -198,3 +198,22 @@ class GetOrCreateTocSectionsTest(SectionsTestMixin, TestCase):
             {with_v49, without_data},
             {call.kwargs["am_issue"] for call in mock_load.call_args_list},
         )
+
+
+class ArticleSerializerTocSectionsTest(SectionsTestMixin, TestCase):
+    def test_toc_sections(self):
+        from rest_framework.request import Request
+        from rest_framework.test import APIRequestFactory
+
+        from article.api.v1.serializers import ArticleSerializer
+
+        self.issue.add_sections(self.user, self.sections("A", "B"), self.collection)
+        article = Article.objects.create(
+            creator=self.user, journal=self.journal, issue=self.issue
+        )
+        article.sections.set(self.issue.table_of_contents.filter(journal_toc__text="B"))
+
+        request = Request(APIRequestFactory().get("/"))
+        data = ArticleSerializer(article, context={"request": request}).data
+
+        self.assertEqual(["B"], [item["text"] for item in data["toc_sections"]])
