@@ -64,8 +64,11 @@ def harvest_and_load_issue(user, url, code, collection_acron, processing_date, f
         timeout=timeout,
         verify=verify,
     )
-    if not am_issue:
-        raise ValueError(f"Unable to create am_issue for {url}")
+    if am_issue.allow_import_from_am is False:
+        # registro criado no core: a importação do ArticleMeta não altera
+        # AMIssue nem o Issue correspondente
+        logging.info(f"{am_issue} does not allow import from ArticleMeta")
+        return am_issue.new_record
     return create_issue_from_am_issue(user, am_issue)
 
 
@@ -101,67 +104,67 @@ def load_am_issue(
     timeout=30,
     verify=False,
 ):
-    try:
-        if not url:
-            raise ValueError("URL is required to load AMIssue")
-        
-        # Corrigido: não redefine harvested_data se já existe
-        if do_harvesting or not harvested_data:
-            harvested_data = harvest_issue_data(url, timeout=timeout, verify=verify)
+    """
+    Cria ou atualiza AMIssue com os dados coletados do ArticleMeta
+    (ver BaseLegacyRecord.create_or_update).
 
-        return AMIssue.create_or_update(
-            pid=pid,
-            collection=collection,
-            data=harvested_data.get("data"),
-            user=user,
-            url=url,
-            status=harvested_data.get("status"),
-            processing_date=processing_date,
-            force_update=force_update,
-        )
+    Raises:
+        ValueError: url não informada
+    """
+    if not url:
+        raise ValueError("URL is required to load AMIssue")
 
-    except Exception as e:
-        exc_type, exc_value, exc_traceback = sys.exc_info()
-        UnexpectedEvent.create(
-            exception=e,
-            exc_traceback=exc_traceback,
-            action="issue.articlemeta.loader.load_am_issue",
-            detail={
-                "collection": collection.acron3 if collection else None,
-                "url": url,
-                "pid": pid,
-                "force_update": force_update,
-            },
-        )
-        return None
+    # Corrigido: não redefine harvested_data se já existe
+    if do_harvesting or not harvested_data:
+        harvested_data = harvest_issue_data(url, timeout=timeout, verify=verify)
+
+    return AMIssue.create_or_update(
+        pid=pid,
+        collection=collection,
+        data=harvested_data.get("data"),
+        user=user,
+        url=url,
+        status=harvested_data.get("status"),
+        processing_date=processing_date,
+        force_update=force_update,
+    )
+
+
+AM_ISSUE_URL = "https://articlemeta.scielo.org/api/v1/issue?collection={collection}&code={pid}"
+
+
+def build_am_issue_url(am_issue):
+    if not am_issue.collection or not am_issue.pid:
+        raise ValueError(f"Unable to build ArticleMeta url for {am_issue}: collection and pid are required")
+    return AM_ISSUE_URL.format(collection=am_issue.collection.acron3, pid=am_issue.pid)
 
 
 def complete_am_issue(user, am_issue, verify=False):
-    try:
-        detail = {}
+    """
+    Recoleta os dados do AMIssue no ArticleMeta.
 
-        detail["am_issue"] = str(am_issue)
-        if not am_issue:
-            raise ValueError("am_issue is required")
+    Falha de coleta não levanta exceção: é registrada por harvest_issue_data
+    e o AMIssue fica com status "todo".
 
-        detail["am_issue_url"] = str(am_issue.url)
-        if not am_issue.url:
-            raise ValueError("am_issue.url is required")
-        
-        harvested_data = harvest_issue_data(am_issue.url, verify=verify)
-        detail["harvested_data"] = str(harvested_data)
-        am_issue.status = harvested_data.get("status")
-        am_issue.data = harvested_data.get("data")
-        am_issue.updated_by = user
-        am_issue.save()
-    except Exception as e:
-        exc_type, exc_value, exc_traceback = sys.exc_info()
-        UnexpectedEvent.create(
-            exception=e,
-            exc_traceback=exc_traceback,
-            action="issue.articlemeta.loader.complete_am_issue",
-            detail=detail,
-        )
+    Raises:
+        ValueError: am_issue não informado ou não aceita dados do ArticleMeta
+    """
+    if not am_issue:
+        raise ValueError("am_issue is required")
+
+    if am_issue.allow_import_from_am is False:
+        raise ValueError(f"{am_issue} does not allow import from ArticleMeta")
+
+    if not am_issue.url:
+        # AMIssue sem url (criado sem coleta): a url do ArticleMeta é
+        # determinada por collection e pid
+        am_issue.url = build_am_issue_url(am_issue)
+
+    harvested_data = harvest_issue_data(am_issue.url, verify=verify)
+    am_issue.status = harvested_data.get("status")
+    am_issue.data = harvested_data.get("data")
+    am_issue.updated_by = user
+    am_issue.save()
 
 
 def get_issue_data_from_am_issue(am_issue, user=None, verify=False):
@@ -173,53 +176,38 @@ def get_issue_data_from_am_issue(am_issue, user=None, verify=False):
         user: Usuário para completar dados se necessário
 
     Returns:
-        Dict com dados ajustados para Issue ou None se falhar
+        Dict com dados ajustados para Issue
+
+    Raises:
+        ValueError: sem am_issue, sem dados do ArticleMeta ou sem dados do issue
+        SciELOJournal.DoesNotExist: periódico do pid não registrado na coleção
     """
-    try:
-        # Extrair dados do issue
-        detail = {
-            "am_issue": str(am_issue),
-        }
+    if not am_issue:
+        raise ValueError("am_issue is required")
 
-        if not am_issue:
-            raise ValueError("am_issue is required")
-        
+    am_data = am_issue.data
+    if not am_data and user and am_issue.allow_import_from_am is not False:
+        complete_am_issue(user, am_issue, verify=verify)
         am_data = am_issue.data
-        if not am_data:
-            if user:
-                complete_am_issue(user, am_issue, verify=verify)
-                am_data = am_issue.data
-        
-        if not am_data:
-            raise ValueError(f"get_issue_data_from_am_issue: Unable to get am_issue.data from {am_issue}")
-        detail["am_data"] = str(am_data)
 
-        issue_data = am_data["issue"]
-        if not issue_data:
-            raise ValueError(f"get_issue_data_from_am_issue: Unable to get issue data from {am_data}")
-        detail["raw_issue_data"] = str(issue_data)
+    if not am_data:
+        raise ValueError(f"get_issue_data_from_am_issue: Unable to get am_issue.data from {am_issue}")
 
-        issue_dict = rename_issue_dictionary_keys([issue_data], correspondencia_issue)
-        detail["renamed_issue_data"] = str(issue_dict)
+    issue_data = am_data["issue"]
+    if not issue_data:
+        raise ValueError(f"get_issue_data_from_am_issue: Unable to get issue data from {am_data}")
 
-        # Retornar dados ajustados para Issue
-        extracted_data = extract_data_from_harvested_data(issue_dict, am_issue.pid)
+    issue_dict = rename_issue_dictionary_keys([issue_data], correspondencia_issue)
 
-        scielo_journal = SciELOJournal.objects.get(
-            collection=am_issue.collection,
-            issn_scielo=am_issue.pid[:9],
-        )
-        extracted_data["journal"] = scielo_journal.journal
-        return extracted_data
-    except Exception as e:
-        exc_type, exc_value, exc_traceback = sys.exc_info()
-        UnexpectedEvent.create(
-            exception=e,
-            exc_traceback=exc_traceback,
-            action="issue.articlemeta.loader.get_issue_data_from_am_issue",
-            detail=detail,
-        )
-        return None
+    # Retornar dados ajustados para Issue
+    extracted_data = extract_data_from_harvested_data(issue_dict, am_issue.pid)
+
+    scielo_journal = SciELOJournal.objects.get(
+        collection=am_issue.collection,
+        issn_scielo=am_issue.pid[:9],
+    )
+    extracted_data["journal"] = scielo_journal.journal
+    return extracted_data
 
 
 def create_issue_from_am_issue(user, am_issue):
@@ -237,9 +225,7 @@ def create_issue_from_am_issue(user, am_issue):
     
     try:
         issue_data = get_issue_data_from_am_issue(am_issue, user)
-        if not issue_data:
-            raise ValueError(f"Unable to extract issue data from {am_issue}")
-                  
+
         issue = Issue.get_or_create(
             user,
             journal=issue_data.get("journal"),
@@ -303,10 +289,7 @@ def _extract_field(field_name, field_value, issue_data, am_issue, user):
             pass
     
     if am_issue:
-        data = get_issue_data_from_am_issue(am_issue, user)
-        if not data:
-            raise ValueError(f"Unable to extract issue data from {am_issue}")
-        return data.get(field_name)
+        return get_issue_data_from_am_issue(am_issue, user).get(field_name)
     
     raise ValueError(f"am_issue, issue_data or {field_name} is required")
 

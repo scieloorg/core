@@ -20,6 +20,10 @@ PLATFORM_STATUS = [
     ("migrating", _("Migrating")),
     ("migrated", _("Migrated")),
 ]
+# Coleções em que Issue pode ser criado no core (formulário do Issue) e,
+# portanto, recebe chaves legadas (AMIssue) criadas no core, que não existem
+# no ArticleMeta
+PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE = ("new", "migrated")
 NETWORK_CLASSIFICATION = [
     ("scielonetwork", _("SciELO Network")),
     ("thematic", _("Thematic")),

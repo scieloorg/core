@@ -404,14 +404,18 @@ def task_update_issues_from_amissue(
         user = _get_user(request=self.request, user_id=user_id, username=username)
         
         try:
-            # Limpar AMIssue órfãos (sem data e sem URL)
-            AMIssue.objects.filter(data__isnull=True, url__isnull=True).delete()
+            # Limpar AMIssue órfãos (sem data, sem URL e sem Issue).
+            # AMIssue sem data e sem URL mas com new_record são chaves legadas
+            # de Issue que não existe no ArticleMeta e devem ser mantidos
+            AMIssue.objects.filter(
+                data__isnull=True, url__isnull=True, new_record__isnull=True
+            ).delete()
         except Exception:
             pass
 
         # Construir filtros para AMIssue
         filters = {}
-        
+
         if collection_acron:
             try:
                 collection = Collection.objects.get(acron3=collection_acron)
@@ -443,7 +447,10 @@ def task_update_issues_from_amissue(
                 filters["data__isnull"] = True
 
         # Obter queryset de AMIssue
-        am_issues = AMIssue.objects.filter(**filters)
+        # AMIssue criados ou editados no core (allow_import_from_am=False) não
+        # são processados aqui. Os demais sem url ou sem data são recoletados
+        # (url montada a partir de collection e pid)
+        am_issues = AMIssue.objects.filter(**filters).exclude(allow_import_from_am=False)
         
         if not am_issues.exists():
             result = {
@@ -471,15 +478,8 @@ def task_update_issues_from_amissue(
                 stats["processed"] += 1
                 
                 # Extrair dados do AMIssue para aplicar filtros adicionais
+                # (falha levanta exceção, registrada abaixo)
                 issue_data = get_issue_data_from_am_issue(am_issue, user)
-                if not issue_data:
-                    stats["errors"] += 1
-                    stats["error_details"].append({
-                        "am_issue_id": am_issue.id,
-                        "pid": am_issue.pid,
-                        "error": "Unable to extract issue data from AMIssue"
-                    })
-                    continue
                 
                 # Aplicar filtros específicos do Issue
                 should_skip = False

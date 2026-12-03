@@ -64,7 +64,8 @@ def process_journal_article_meta(collection, limit, user, journal_issn_list=None
 
 
 def _register_journal_data(user, collection_acron3, journal_issn_list=None):
-    journals = AMJournal.objects.filter(collection__acron3=collection_acron3)
+    # AMJournal que não aceita dados do ArticleMeta não atualiza Journal
+    journals = AMJournal.objects.filter(collection__acron3=collection_acron3).exclude(allow_import_from_am=False)
     if journal_issn_list:
         journals = journals.filter(pid__in=journal_issn_list)
     for journal_am in journals:

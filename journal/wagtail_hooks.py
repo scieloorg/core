@@ -414,8 +414,8 @@ class AMJournalAdmin(SnippetViewSet):
     menu_label = _("AM Journal")
     menu_icon = "folder"
     menu_order = get_menu_order("amjournal")
-    list_display = ("pid", "collection", "processing_date", "status", "updated")
-    list_filter = ("collection", "status")
+    list_display = ("pid", "collection", "processing_date", "status", "allow_import_from_am", "allow_export_to_am", "updated")
+    list_filter = ("collection", "status", "allow_import_from_am", "allow_export_to_am")
     search_fields = ("pid",)
 
 

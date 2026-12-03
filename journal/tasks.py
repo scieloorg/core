@@ -312,7 +312,8 @@ def load_license_of_use_in_journal(
     if issn_scielo:
         params["pid"] = issn_scielo
 
-    journals = AMJournal.objects.filter(**params)
+    # AMJournal que não aceita dados do ArticleMeta não atualiza Journal
+    journals = AMJournal.objects.filter(**params).exclude(allow_import_from_am=False)
     for journal in journals:
         if scielo_issn := journal.pid:
             if journal.data:
@@ -467,7 +468,8 @@ def task_replace_institution_by_raw_institution(
         processed_count = 0
         error_count = 0
         
-        for am_journal in AMJournal.objects.filter(**params).iterator():
+        # AMJournal que não aceita dados do ArticleMeta não atualiza Journal
+        for am_journal in AMJournal.objects.filter(**params).exclude(allow_import_from_am=False).iterator():
             try:
                 # Extract data from AMJournal
                 data = am_journal.data

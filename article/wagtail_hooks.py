@@ -169,11 +169,15 @@ class AMArticleSnippetViewSet(SnippetViewSet):
         "collection",
         "new_record",
         "status",
+        "allow_import_from_am",
+        "allow_export_to_am",
         "processing_date",
         "updated",
     ]
     list_filter = [
         "status",
+        "allow_import_from_am",
+        "allow_export_to_am",
         "collection",
         "processing_date",
     ]

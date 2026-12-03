@@ -6149,3 +6149,8 @@ msgstr "Ano de publicação online"
 #: report/templates/report/visual_element_totals.html
 msgid "Clear"
 msgstr "Limpar"
+
+#: issue/wagtail_hooks.py:81
+#, python-format
+msgid "Issue saved, but it could not be associated with its collections: %s"
+msgstr "Fascículo salvo, mas não foi possível associá-lo às suas coleções: %s"

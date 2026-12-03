@@ -35,8 +35,8 @@ from article.sources.xmlsps import load_article
 from collection.models import Collection
 from core.models import Language
 from doi.models import DOI
-from issue.models import Issue, TableOfContents
-from journal.models import Journal, OfficialJournal
+from issue.models import AMIssue, Issue, TableOfContents
+from journal.models import Journal, OfficialJournal, SciELOJournal
 from pid_provider import choices as pp_choices
 from pid_provider.models import PidProviderXML, XMLVersion
 from vocabulary.models import Vocabulary
@@ -477,7 +477,24 @@ class XMLToArticleTestCase(TestCase):
         cls.journal = Journal.objects.create(
             title=JOURNAL_TITLE, official=cls.official, creator=cls.user
         )
+        # chaves legadas exigidas por Article.create_legacy_keys: periódico na
+        # coleção com o ISSN do pid_v2 e PID do fascículo (AMIssue)
+        SciELOJournal.objects.create(
+            issn_scielo=EXPECTED_PID_V2[1:10],
+            collection=cls.collection,
+            journal=cls.journal,
+            journal_acron="tjr",
+            creator=cls.user,
+        )
         cls.issue = cls.create_issue(**EXPECTED_ISSUE)
+        cls.issue.add_am_issue(
+            cls.user,
+            AMIssue.objects.create(
+                pid=EXPECTED_PID_V2[1:18],
+                collection=cls.collection,
+                creator=cls.user,
+            ),
+        )
 
     @classmethod
     def create_issue(cls, volume, number, year, supplement=None):
