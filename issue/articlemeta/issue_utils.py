@@ -1,10 +1,13 @@
 import logging
 import sys
 
-from langdetect import detect
+from langdetect import DetectorFactory, LangDetectException, detect
 
 from core.models import Language
 from tracker.models import UnexpectedEvent
+
+# resultado de detect() determinístico
+DetectorFactory.seed = 0
 
 
 def normalize_markup_done(markup_done):
@@ -111,12 +114,10 @@ def extract_value(value):
 
 def fix_section_data(sections_data):
     for item in sections_data:
-        section_text = item.get("t")
+        section_text = (item.get("t") or "").strip()
         if not section_text:
             continue
         lang_code2 = item.get("l")
-        if not lang_code2:
-            continue
 
         try:
             language = Language.get(lang_code2)
@@ -125,21 +126,34 @@ def fix_section_data(sections_data):
                 "l": language,
                 "t": section_text,
             }
-        except Language.DoesNotExist:
+        except (ValueError, Language.DoesNotExist):
+            # idioma ausente ou desconhecido: o texto pode conter mais de um
+            # idioma separados por "/" (ex.: "Artigos / Articles")
             for text in section_text.split("/"):
                 text = text.strip()
                 if not text:
                     continue
-                language = None
-                try:
-                    detected_lang = detect(text)
-                    language = Language.get(detected_lang)
-                except Language.DoesNotExist:
-                    language = Language.get("en")
+                language = detect_language(text)
                 if not language:
                     continue
                 yield {
                     "c": item.get("c"),
                     "l": language,
-                    "t": section_text, # Usar o texto completo mesmo que tenha sido dividido
+                    "t": text,
                 }
+
+
+def detect_language(text):
+    try:
+        detected_lang = detect(text)
+    except LangDetectException:
+        # texto sem letras (ex.: "-", "1")
+        return None
+    try:
+        return Language.get(detected_lang)
+    except Language.DoesNotExist:
+        pass
+    try:
+        return Language.get("en")
+    except Language.DoesNotExist:
+        return None
