@@ -1277,7 +1277,6 @@ class Journal(CommonControlField, ClusterableModel):
         )
 
 
-
 class FileOpenScience(Orderable, FileWithLang, CommonControlField):
     journal = ParentalKey(
         Journal, on_delete=models.SET_NULL, related_name="open_science_form_files", null=True
@@ -3490,3 +3489,28 @@ class AMJournal(BaseLegacyRecord):
         blank=True,
         null=True,
     )
+
+    # collection e pid são definidos somente pelo sistema (importação do
+    # ArticleMeta ou geração automática); campos read_only são excluídos
+    # do form, então o usuário não os altera na criação nem na edição.
+    panels_legacy_journal = [
+        AutocompletePanel("collection", read_only=True),
+        FieldPanel("pid", read_only=True),
+        FieldPanel("allow_import_from_am"),
+        FieldPanel("allow_export_to_am"),
+        FieldPanel("status"),
+    ]
+
+    panels_articlemeta = [
+        FieldPanel("processing_date"),
+        FieldPanel("url"),
+        FieldPanel("data", read_only=True),
+    ]
+
+    edit_handler = TabbedInterface(
+        [
+            ObjectList(panels_legacy_journal, heading=_("Legacy journal")),
+            ObjectList(panels_articlemeta, heading=_("ArticleMeta")),
+        ]
+    )
+

@@ -20,6 +20,7 @@ from wagtailautocomplete.edit_handlers import AutocompletePanel
 
 from collection.models import Collection
 from config.menu import get_menu_order
+from core.viewsets import LegacyRecordSnippetViewSet
 from journalpage.models import JournalPage
 
 from . import models
@@ -409,7 +410,7 @@ class SciELOJournalAdminViewSet(SnippetViewSet):
         return models.SciELOJournal.objects.none()
 
 
-class AMJournalAdmin(SnippetViewSet):
+class AMJournalAdmin(LegacyRecordSnippetViewSet):
     model = models.AMJournal
     menu_label = _("AM Journal")
     menu_icon = "folder"
