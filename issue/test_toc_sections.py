@@ -6,8 +6,9 @@ from core.models import Language
 from core.users.models import User
 from issue.articlemeta.issue_utils import fix_section_data
 from issue.articlemeta.loader import load_issue_sections
+from issue.formats.articlemeta_format import ArticlemetaIssueFormatter
 from issue.models import AMIssue, Issue
-from journal.models import Journal
+from journal.models import Journal, SciELOJournal
 from tracker.models import UnexpectedEvent
 
 
@@ -140,3 +141,23 @@ class IssueAddSectionsTest(TestCase):
         # a seção A não é removida porque houve falha
         self.assertEqual({"A", "B"}, set(self.texts()))
         self.assertTrue(UnexpectedEvent.objects.exists())
+
+    def test_export_only_sections_of_the_collection(self):
+        other = Collection.objects.create(creator=self.user, acron3="arg")
+        SciELOJournal.objects.create(
+            journal=self.journal, collection=self.collection, issn_scielo="0034-8910"
+        )
+        self.issue.add_sections(self.user, self.sections("X"), other)
+        self.issue.add_sections(self.user, self.sections("A", "B"), self.collection)
+
+        formatter = object.__new__(ArticlemetaIssueFormatter)
+        formatter.obj = self.issue
+        formatter.journal = self.journal
+        formatter.collection_acron = "scl"
+        formatter._scielo_journal = None
+        formatter.result = {"issue": {}}
+        formatter._format_code_sections()
+
+        self.assertEqual(
+            ["A", "B"], [item["t"] for item in formatter.result["issue"]["v49"]]
+        )
