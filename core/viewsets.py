@@ -1,16 +1,32 @@
 from django.contrib.auth import get_user_model
-from django.http import HttpResponseRedirect
 from wagtail.permission_policies import ModelPermissionPolicy
-from wagtail.snippets.views.snippets import SnippetViewSet
+from wagtail.snippets.views.snippets import CreateView, EditView, SnippetViewSet
+
+
+class CommonControlFieldCreateView(CreateView):
+    """
+    Grava creator antes do save_instance padrão do Wagtail, que mantém o
+    registro no histórico, a mensagem de sucesso e os hooks.
+    """
+
+    def save_instance(self):
+        self.form.instance.creator = self.request.user
+        return super().save_instance()
+
+
+class CommonControlFieldEditView(EditView):
+    """Como CommonControlFieldCreateView, mas grava updated_by."""
+
+    def save_instance(self):
+        self.form.instance.updated_by = self.request.user
+        return super().save_instance()
 
 
 class CommonControlFieldViewSet(SnippetViewSet):
-    """ViewSet base com save_instance compartilhado"""
-    
-    def save_instance(self, instance, form, is_new):
-        if hasattr(form, 'save_all'):
-            return form.save_all(self.request.user)
-        return super().save_instance(instance, form, is_new)
+    """ViewSet base para modelos CommonControlField."""
+
+    add_view_class = CommonControlFieldCreateView
+    edit_view_class = CommonControlFieldEditView
 
 class NoAddPermissionPolicy(ModelPermissionPolicy):
     """

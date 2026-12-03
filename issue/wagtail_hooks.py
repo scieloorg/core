@@ -1,18 +1,20 @@
 import sys
 
 from django.contrib import messages
-from django.http import HttpResponseRedirect
 from django.utils.translation import gettext_lazy as _
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import (
-    CreateView,
-    EditView,
     SnippetViewSet,
     SnippetViewSetGroup,
 )
 
 from config.menu import get_menu_order
-from core.viewsets import LegacyRecordSnippetViewSet
+from core.viewsets import (
+    CommonControlFieldCreateView,
+    CommonControlFieldEditView,
+    CommonControlFieldViewSet,
+    LegacyRecordSnippetViewSet,
+)
 from issue.models import Issue, IssueExporter, AMIssue
 from tracker.models import UnexpectedEvent
 
@@ -84,14 +86,14 @@ def register_issue_legacy_keys(request, issue):
     issue.mark_legacy_keys_as_managed_in_core(request.user)
 
 
-class IssueCreateView(CreateView):
+class IssueCreateView(CommonControlFieldCreateView):
     def form_valid(self, form):
-        self.object = form.save_all(self.request.user)
+        response = super().form_valid(form)
         register_issue_legacy_keys(self.request, self.object)
-        return HttpResponseRedirect(self.get_success_url())
+        return response
 
 
-class IssueEditView(EditView):
+class IssueEditView(CommonControlFieldEditView):
     def form_valid(self, form):
         response = super().form_valid(form)
         # salvar sem alteração não transfere o Issue para o core
@@ -180,15 +182,8 @@ class IssueAdminSnippetViewSet(SnippetViewSet):
         return qs.none()
 
 
-class IssueExporterCreateView(CreateView):
-    def form_valid(self, form):
-        self.object = form.save_all(self.request.user)
-        return HttpResponseRedirect(self.get_success_url())
-
-
-class IssueExporterAdmin(SnippetViewSet):
+class IssueExporterAdmin(CommonControlFieldViewSet):
     model = IssueExporter
-    add_view_class = IssueExporterCreateView
     inspect_view_enabled = True
     menu_label = _("Issue Exports")
     menu_icon = "folder-open-inverse"
