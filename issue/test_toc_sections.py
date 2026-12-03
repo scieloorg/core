@@ -217,3 +217,28 @@ class ArticleSerializerTocSectionsTest(SectionsTestMixin, TestCase):
         data = ArticleSerializer(article, context={"request": request}).data
 
         self.assertEqual(["B"], [item["text"] for item in data["toc_sections"]])
+
+
+class TaskUpdateIssuesFromAMIssueSectionsTest(SectionsTestMixin, TestCase):
+    def test_loads_missing_sections_of_existing_issue(self):
+        from issue.tasks import task_update_issues_from_amissue
+
+        SciELOJournal.objects.create(
+            journal=self.journal, collection=self.collection, issn_scielo="0034-8910"
+        )
+        AMIssue.objects.create(
+            creator=self.user,
+            pid="0034-891020180002",
+            collection=self.collection,
+            new_record=self.issue,
+            data={
+                "issue": {
+                    "v65": [{"_": "20180000"}],
+                    "v49": [{"c": "A01", "l": "pt", "t": "Artigos"}],
+                }
+            },
+        )
+
+        task_update_issues_from_amissue.run(user_id=self.user.id, collection_acron="scl")
+
+        self.assertEqual(["Artigos"], self.texts())

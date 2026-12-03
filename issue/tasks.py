@@ -500,7 +500,12 @@ def task_update_issues_from_amissue(
                 existing_issue = am_issue.new_record
                 
                 if existing_issue and not force_update:
-                    # Issue já existe e não estamos forçando update
+                    # Issue já existe e não estamos forçando update; carrega
+                    # somente as sections que faltam (ex.: falha na criação)
+                    if not existing_issue.table_of_contents.filter(
+                        journal_toc__collection=am_issue.collection
+                    ).exists():
+                        load_issue_sections(user, existing_issue, am_issue, issue_data, collection=am_issue.collection)
                     continue
                 
                 if existing_issue and force_update:
