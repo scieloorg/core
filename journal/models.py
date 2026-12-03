@@ -2,10 +2,12 @@ import csv
 import logging
 import os
 import re
+import unicodedata
 from datetime import datetime
 
 from django.contrib.auth import get_user_model
 from django.core.validators import RegexValidator
+from django.forms import TextInput
 from django.db import IntegrityError, models
 from django.db.models import Exists, OuterRef, Prefetch, Q
 from django.utils.safestring import mark_safe
@@ -61,6 +63,7 @@ from journal.exceptions import (
     WosdbCreationOrUpdateError,
 )
 from journal.forms import (
+    JournalAcronInput,
     SciELOJournalModelForm,
 )
 from location.models import Country, Location
@@ -1389,7 +1392,7 @@ class OwnerHistory(Orderable, ClusterableModel, RawOrganizationMixin, BaseHistor
         help_text=HELP_TEXT_ORGANIZATION,
     )
 
-    base_form_class = SciELOJournalModelForm
+    base_form_class = CoreAdminModelForm
 
     panels = [AutocompletePanel("organization")] + RawOrganizationMixin.panels
 
@@ -1417,7 +1420,7 @@ class PublisherHistory(Orderable, ClusterableModel, RawOrganizationMixin, BaseHi
         help_text=HELP_TEXT_ORGANIZATION,
     )
 
-    base_form_class = SciELOJournalModelForm
+    base_form_class = CoreAdminModelForm
 
     panels = [AutocompletePanel("organization")] + RawOrganizationMixin.panels
 
@@ -1445,7 +1448,7 @@ class SponsorHistory(Orderable, ClusterableModel, RawOrganizationMixin, BaseHist
         help_text=HELP_TEXT_ORGANIZATION,
     )
 
-    base_form_class = SciELOJournalModelForm
+    base_form_class = CoreAdminModelForm
 
     panels = [AutocompletePanel("organization")] + RawOrganizationMixin.panels
 
@@ -1476,7 +1479,7 @@ class CopyrightHolderHistory(Orderable, ClusterableModel, RawOrganizationMixin, 
         help_text=HELP_TEXT_ORGANIZATION,
     )
 
-    base_form_class = SciELOJournalModelForm
+    base_form_class = CoreAdminModelForm
 
     panels = [AutocompletePanel("organization")] + RawOrganizationMixin.panels
 
@@ -2183,16 +2186,28 @@ class SciELOJournal(CommonControlField, ClusterableModel, SocialNetwork):
     def __str__(self):
         return f"{self.collection} {self.journal_acron or self.issn_scielo}"
 
-    panels = [
+    # periódico antes da coleção; issn_scielo e journal_acron são preenchidos
+    # ao selecionar o periódico (journal/js/scielojournal_form.js)
+    panels_scielo_journal = [
         AutocompletePanel("journal"),
-        FieldPanel("journal_acron"),
-        FieldPanel("issn_scielo", read_only=True),
-        FieldPanel("status"),
         AutocompletePanel("collection"),
+        FieldPanel("journal_acron", widget=JournalAcronInput()),
+        FieldPanel("issn_scielo", widget=TextInput(attrs={"readonly": True})),
+        FieldPanel("status"),
+    ]
+
+    panels_journal_history = [
         InlinePanel(
             "journal_history", label=_("Journal History")
         ),
     ]
+
+    edit_handler = TabbedInterface(
+        [
+            ObjectList(panels_scielo_journal, heading=_("SciELO Journal")),
+            ObjectList(panels_journal_history, heading=_("Journal History")),
+        ]
+    )
 
     @classmethod
     def get(
@@ -2242,6 +2257,33 @@ class SciELOJournal(CommonControlField, ClusterableModel, SocialNetwork):
         obj.status = code_status or obj.status
         obj.save()
         return obj
+
+    @staticmethod
+    def get_issn_scielo_from_journal(journal):
+        """ISSN eletrônico do periódico ou, na falta dele, o impresso."""
+        official = journal and journal.official
+        return official and (official.issn_electronic or official.issn_print) or None
+
+    @classmethod
+    def suggest_journal_acron(cls, journal):
+        """
+        Acrônimo usado pelo periódico em outra coleção; senão acronym_letters;
+        senão as iniciais do título.
+        """
+        if not journal:
+            return ""
+        acron = (
+            cls.objects.filter(journal=journal, journal_acron__isnull=False)
+            .exclude(journal_acron="")
+            .values_list("journal_acron", flat=True)
+            .first()
+        ) or journal.acronym_letters
+        if not acron:
+            words = re.findall(r"\w+", journal.short_title or journal.title or "")
+            words = [w for w in words if len(w) > 3] or words
+            acron = "".join(w[0] for w in words) if len(words) > 1 else "".join(words)
+        acron = unicodedata.normalize("NFKD", acron).encode("ascii", "ignore")
+        return re.sub(r"[^a-z]", "", acron.decode().lower())[:16]
 
     @property
     def legacy_keys(self):

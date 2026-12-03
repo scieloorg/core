@@ -2,7 +2,7 @@ import django_filters
 from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Prefetch
-from django.http import HttpResponseRedirect
+from django.http import HttpResponseRedirect, JsonResponse
 from django.urls import path
 from django.utils.translation import gettext_lazy as _
 from wagtail import hooks
@@ -356,6 +356,8 @@ class JournalAdminOnlySnippetViewSet(FilteredJournalQuerysetMixin, SnippetViewSe
 
 
 class SciELOJournalCreateView(CreateView):
+    initial = {"status": "?"}
+
     def form_valid(self, form):
         self.object = form.save_all(self.request.user)
         return HttpResponseRedirect(self.get_success_url())
@@ -408,6 +410,39 @@ class SciELOJournalAdminViewSet(SnippetViewSet):
             ).select_related("journal", "collection")
 
         return models.SciELOJournal.objects.none()
+
+    def get_urlpatterns(self):
+        return super().get_urlpatterns() + [
+            path("form-helper/", self.form_helper_view, name="form_helper"),
+        ]
+
+    def form_helper_view(self, request):
+        """
+        Usado pelo JS do formulário: ISSN SciELO e acrônimo sugerido para o
+        periódico, e se o acrônimo já existe na coleção.
+        """
+        pk = lambda key: request.GET.get(key, "").isdigit() and request.GET[key] or None
+        journal = models.Journal.objects.filter(pk=pk("journal")).first()
+        suggested = models.SciELOJournal.suggest_journal_acron(journal)
+        acron = request.GET.get("acron") or suggested
+        exists = bool(
+            pk("collection")
+            and acron
+            and models.SciELOJournal.objects.filter(
+                collection_id=pk("collection"), journal_acron=acron
+            )
+            .exclude(pk=pk("exclude"))
+            .exists()
+        )
+        return JsonResponse(
+            {
+                "issn_scielo": models.SciELOJournal.get_issn_scielo_from_journal(journal),
+                "suggested_acron": suggested,
+                "message": _("Acronym {} is already used in this collection.").format(acron)
+                if exists
+                else "",
+            }
+        )
 
 
 class AMJournalAdmin(LegacyRecordSnippetViewSet):
