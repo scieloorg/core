@@ -1,6 +1,10 @@
+from unittest.mock import patch
+
 from django.test import TestCase
+from lxml import etree
 
 from article.models import Article
+from article.sources.xmlsps import get_or_create_toc_sections
 from collection.models import Collection
 from core.models import Language
 from core.users.models import User
@@ -87,7 +91,7 @@ class LoadIssueSectionsTest(TestCase):
         self.assertFalse(UnexpectedEvent.objects.exists())
 
 
-class IssueAddSectionsTest(TestCase):
+class SectionsTestMixin:
     def setUp(self):
         self.user = User.objects.create(username="teste", password="teste")
         self.pt = Language.objects.create(creator=self.user, code2="pt")
@@ -107,6 +111,8 @@ class IssueAddSectionsTest(TestCase):
             for toc in self.issue.table_of_contents.order_by("sort_order")
         ]
 
+
+class IssueAddSectionsTest(SectionsTestMixin, TestCase):
     def test_keeps_v49_order(self):
         self.issue.add_sections(self.user, self.sections("B", "A", "C"), self.collection)
         self.assertEqual(["B", "A", "C"], self.texts())
@@ -160,4 +166,35 @@ class IssueAddSectionsTest(TestCase):
 
         self.assertEqual(
             ["A", "B"], [item["t"] for item in formatter.result["issue"]["v49"]]
+        )
+
+
+class GetOrCreateTocSectionsTest(SectionsTestMixin, TestCase):
+    def add_am_issue(self, acron3, data):
+        return AMIssue.objects.create(
+            creator=self.user,
+            pid=f"{acron3}-",
+            collection=Collection.objects.create(creator=self.user, acron3=acron3),
+            new_record=self.issue,
+            data=data,
+        )
+
+    def test_loads_sections_of_collections_without_sections(self):
+        self.issue.add_sections(self.user, self.sections("A"), self.collection)
+        AMIssue.objects.create(
+            creator=self.user, pid="scl-", collection=self.collection,
+            new_record=self.issue, data={"issue": {"v49": []}},
+        )
+        with_v49 = self.add_am_issue("arg", {"issue": {"v49": []}})
+        without_data = self.add_am_issue("chl", None)
+        self.add_am_issue("col", {"issue": {}})
+
+        with patch("article.sources.xmlsps.load_issue_sections") as mock_load:
+            get_or_create_toc_sections(
+                etree.fromstring("<article/>"), self.user, [], self.issue
+            )
+
+        self.assertEqual(
+            {with_v49, without_data},
+            {call.kwargs["am_issue"] for call in mock_load.call_args_list},
         )
