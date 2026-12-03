@@ -12,11 +12,12 @@ from wagtail.snippets.views.snippets import (
 )
 
 from config.menu import get_menu_order
+from core.viewsets import LegacyRecordSnippetViewSet
 from issue.models import Issue, IssueExporter, AMIssue
 from tracker.models import UnexpectedEvent
 
 
-class AMIssueAdminViewSet(SnippetViewSet):
+class AMIssueAdminViewSet(LegacyRecordSnippetViewSet):
 
     model = AMIssue
     inspect_view_enabled = True

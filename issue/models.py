@@ -62,16 +62,29 @@ class AMIssue(BaseLegacyRecord):
             ),
         ]
 
-    panels = [
-        AutocompletePanel("collection"),
-        FieldPanel("pid"),
+    # collection e pid são definidos somente pelo sistema (importação do
+    # ArticleMeta ou geração automática); campos read_only são excluídos
+    # do form, então o usuário não os altera na criação nem na edição.
+    panels_legacy_issue = [
+        AutocompletePanel("collection", read_only=True),
+        FieldPanel("pid", read_only=True),
         FieldPanel("allow_import_from_am"),
         FieldPanel("allow_export_to_am"),
         FieldPanel("status"),
+    ]
+
+    panels_articlemeta = [
         FieldPanel("processing_date"),
         FieldPanel("url"),
         FieldPanel("data", read_only=True),
     ]
+
+    edit_handler = TabbedInterface(
+        [
+            ObjectList(panels_legacy_issue, heading=_("Legacy issue")),
+            ObjectList(panels_articlemeta, heading=_("ArticleMeta")),
+        ]
+    )
 
 
 class Issue(CommonControlField, ClusterableModel):
