@@ -1,5 +1,7 @@
 from django.test import TestCase
 
+from article.models import Article
+from collection.models import Collection
 from core.models import Language
 from core.users.models import User
 from issue.articlemeta.issue_utils import fix_section_data
@@ -82,3 +84,59 @@ class LoadIssueSectionsTest(TestCase):
         )
         self.assertTrue(result)
         self.assertFalse(UnexpectedEvent.objects.exists())
+
+
+class IssueAddSectionsTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create(username="teste", password="teste")
+        self.pt = Language.objects.create(creator=self.user, code2="pt")
+        self.journal = Journal.objects.create(creator=self.user, title="Journal")
+        self.collection = Collection.objects.create(creator=self.user, acron3="scl")
+        self.issue = Issue.create(
+            user=self.user, journal=self.journal, number="2", volume="52",
+            season=None, year="2018", month=None, supplement=None,
+        )
+
+    def sections(self, *texts):
+        return [{"c": f"C{i}", "l": self.pt, "t": text} for i, text in enumerate(texts)]
+
+    def texts(self):
+        return [
+            toc.journal_toc.text
+            for toc in self.issue.table_of_contents.order_by("sort_order")
+        ]
+
+    def test_keeps_v49_order(self):
+        self.issue.add_sections(self.user, self.sections("B", "A", "C"), self.collection)
+        self.assertEqual(["B", "A", "C"], self.texts())
+        self.assertEqual(
+            [0, 1, 2],
+            list(self.issue.table_of_contents.values_list("sort_order", flat=True)),
+        )
+
+    def test_removes_sections_no_longer_in_v49(self):
+        self.issue.add_sections(self.user, self.sections("A", "B"), self.collection)
+        self.issue.add_sections(self.user, self.sections("A", "B2"), self.collection)
+        self.assertEqual(["A", "B2"], self.texts())
+
+    def test_keeps_sections_of_other_collections_and_linked_to_articles(self):
+        other = Collection.objects.create(creator=self.user, acron3="arg")
+        self.issue.add_sections(self.user, self.sections("X"), other)
+        self.issue.add_sections(self.user, self.sections("A", "B"), self.collection)
+        article = Article.objects.create(
+            creator=self.user, journal=self.journal, issue=self.issue
+        )
+        article.sections.set(self.issue.table_of_contents.filter(journal_toc__text="B"))
+
+        self.issue.add_sections(self.user, self.sections("A"), self.collection)
+
+        self.assertEqual({"X", "A", "B"}, set(self.texts()))
+
+    def test_invalid_section_does_not_stop_others(self):
+        self.issue.add_sections(self.user, self.sections("A"), self.collection)
+        self.issue.add_sections(
+            self.user, self.sections("x" * 300, "B"), self.collection
+        )
+        # a seção A não é removida porque houve falha
+        self.assertEqual({"A", "B"}, set(self.texts()))
+        self.assertTrue(UnexpectedEvent.objects.exists())

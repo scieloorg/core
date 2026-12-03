@@ -1,6 +1,8 @@
+import sys
+
 from django.utils.functional import cached_property
 
-from django.db import IntegrityError, models
+from django.db import IntegrityError, models, transaction
 from django.utils.translation import gettext_lazy as _
 from modelcluster.fields import ParentalKey
 from modelcluster.models import ClusterableModel
@@ -617,11 +619,17 @@ class Issue(CommonControlField, ClusterableModel):
             user: Usuário responsável pela operação
             section_list: Lista de dicionários com dados das seções
             collection: Coleção associada ao journal
+
+        A ordem de section_list é registrada em sort_order. As seções da
+        coleção que não estão em section_list são removidas, exceto as
+        vinculadas a artigos.
         """
         if not section_list:
             return
             
-        for item in section_list:
+        keep_ids = []
+        errors = False
+        for sort_order, item in enumerate(section_list):
             section_title = item.get("t")
             if not section_title:
                 continue
@@ -629,14 +637,43 @@ class Issue(CommonControlField, ClusterableModel):
             if not language:
                 continue
 
-            TableOfContents.create_or_update(
-                user=user,
-                issue=self,
-                collection=collection,
-                language=language,
-                title=section_title,
-                code=item.get("c"),
-            )
+            try:
+                with transaction.atomic():
+                    toc = TableOfContents.create_or_update(
+                        user=user,
+                        issue=self,
+                        collection=collection,
+                        language=language,
+                        title=section_title,
+                        code=item.get("c"),
+                    )
+                    if toc.sort_order != sort_order:
+                        toc.sort_order = sort_order
+                        toc.updated_by = user
+                        toc.save()
+                keep_ids.append(toc.id)
+            except Exception as e:
+                # uma seção inválida (ex.: texto longo demais) não impede as demais
+                errors = True
+                exc_type, exc_value, exc_traceback = sys.exc_info()
+                UnexpectedEvent.create(
+                    exception=e,
+                    exc_traceback=exc_traceback,
+                    detail={
+                        "function": "Issue.add_sections",
+                        "issue": str(self),
+                        "collection": str(collection),
+                        "item": str(item),
+                    },
+                )
+
+        if errors:
+            # na falha, mantém as seções existentes
+            return
+        self.table_of_contents.filter(
+            journal_toc__collection=collection,
+            article__isnull=True,
+        ).exclude(id__in=keep_ids).delete()
 
     def add_bibliographic_strips(self, user, bibliographic_strips_data):
         """
@@ -910,6 +947,7 @@ class TableOfContents(Orderable, CommonControlField):
         verbose_name = _("Table of Contents")
         verbose_name_plural = _("Table of Contents")
         unique_together = [("issue", "journal_toc")]
+        ordering = ["sort_order"]
     
     def __str__(self):
         return f"{self.issue} - {self.journal_toc}"
