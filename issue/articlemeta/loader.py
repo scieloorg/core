@@ -315,10 +315,11 @@ def load_issue_sections(user, issue, am_issue=None, issue_data=None, sections_da
         
         sections = _extract_field("sections_data", sections_data, issue_data, am_issue, user)
         if not sections:
-            if '"v49"' in str(issue_data):
-                raise ValueError("No sections found, but issue_data contains 'v49'")
-            if '"v049"' in str(issue_data):
-                raise ValueError("No sections found, but issue_data contains 'v049'")
+            # issue_data tem as chaves já renomeadas (v49 -> sections_data);
+            # verifica nos dados originais do ArticleMeta
+            am_data = ((am_issue and am_issue.data) or {}).get("issue") or {}
+            if am_data.get("v49") or am_data.get("v049"):
+                raise ValueError("No sections found, but ArticleMeta data contains 'v49'")
             return True
         
         coll = collection or (am_issue.collection if am_issue else None)
