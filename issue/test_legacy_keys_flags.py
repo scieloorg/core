@@ -545,3 +545,44 @@ class IssueCompleteLegacyKeysTest(LegacyKeysFlagsTestMixin, TestCase):
             return_value={"volume": "52", "number": "3", "supplement": None},
         ):
             self.assertFalse(self.issue._matches_am_issue_data(am_issue))
+
+
+class TaskCompleteIssueLegacyKeysTest(LegacyKeysFlagsTestMixin, TestCase):
+    def test_task(self):
+        from issue.tasks import task_complete_issue_legacy_keys
+
+        new = self.add_collection("new", "1516-635X", platform_status="new")
+        scl = self.add_collection("scl", "0034-8910")
+        am_issue = AMIssue.objects.create(
+            pid="0034-891020180002", collection=scl, creator=self.user,
+        )
+
+        stats = task_complete_issue_legacy_keys.run(user_id=self.user.id)
+
+        self.assertEqual(1, stats["processed"])
+        self.assertEqual(1, stats["linked"])
+        self.assertEqual(1, stats["created"])
+        self.assertEqual(0, stats["errors"])
+        am_issue.refresh_from_db()
+        self.assertEqual(self.issue, am_issue.new_record)
+        self.assertTrue(self.issue.legacy_issue.filter(collection=new).exists())
+
+        # segunda execução: Issue já completo não é processado
+        stats = task_complete_issue_legacy_keys.run(user_id=self.user.id)
+        self.assertEqual(0, stats["processed"])
+
+    def test_task_filters_collections(self):
+        from issue.tasks import task_complete_issue_legacy_keys
+
+        self.add_collection("new", "1516-635X", platform_status="new")
+        self.add_collection("nw2", "0034-8910", platform_status="new")
+
+        stats = task_complete_issue_legacy_keys.run(
+            user_id=self.user.id, collection_acron_list=["nw2"]
+        )
+
+        self.assertEqual(1, stats["created"])
+        self.assertEqual(
+            ["nw2"],
+            list(self.issue.legacy_issue.values_list("collection__acron3", flat=True)),
+        )
