@@ -16,6 +16,7 @@ from article.models import (
     ArticlePeerReviewStats
 )
 from config.menu import get_menu_order
+from core.viewsets import LegacyRecordSnippetViewSet
 
 
 class ArticleAvailabilitySnippetViewSet(SnippetViewSet):
@@ -156,7 +157,7 @@ class ArticleSourceSnippetViewSet(SnippetViewSet):
 
 # register_snippet(ArticleSourceSnippetViewSet)
 
-class AMArticleSnippetViewSet(SnippetViewSet):
+class AMArticleSnippetViewSet(LegacyRecordSnippetViewSet):
     """ViewSet for AMArticle (Legacy Article) snippets"""
     
     model = AMArticle

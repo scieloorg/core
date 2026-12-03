@@ -3,7 +3,7 @@ from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSetGroup
 
 from config.menu import get_menu_order
-from core.views import CommonControlFieldViewSet
+from core.viewsets import CommonControlFieldViewSet
 from pid_provider.models import (
     FixPidV2,
     OtherPid,
