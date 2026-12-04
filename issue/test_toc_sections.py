@@ -9,7 +9,7 @@ from collection.models import Collection
 from core.models import Language
 from core.users.models import User
 from issue.articlemeta.issue_utils import fix_section_data
-from issue.articlemeta.loader import load_issue_sections
+from issue.articlemeta.loader import get_issue_data_from_am_issue, load_issue_sections
 from issue.formats.articlemeta_format import ArticlemetaIssueFormatter
 from issue.models import AMIssue, Issue
 from journal.models import Journal, SciELOJournal
@@ -56,6 +56,36 @@ class FixSectionDataTest(TestCase):
             )
         )
         self.assertEqual([{"c": "A01", "l": self.pt, "t": "Artigos"}], result)
+
+    def test_journal_languages_ambiguous_text_is_repeated_for_each_language(self):
+        es = Language.objects.create(creator=self.user, code2="es")
+        result = list(
+            fix_section_data(
+                [{"c": "A01", "t": "Editorial"}], [self.pt, es, self.en]
+            )
+        )
+        self.assertEqual(
+            [
+                {"c": "A01", "l": self.pt, "t": "Editorial"},
+                {"c": "A01", "l": es, "t": "Editorial"},
+                {"c": "A01", "l": self.en, "t": "Editorial"},
+            ],
+            result,
+        )
+
+    def test_journal_languages_detected_language_of_the_journal(self):
+        result = list(
+            fix_section_data(
+                [{"c": "A01", "t": "Artigos de revisão"}], [self.pt, self.en]
+            )
+        )
+        self.assertEqual([{"c": "A01", "l": self.pt, "t": "Artigos de revisão"}], result)
+
+    def test_journal_languages_do_not_change_section_with_language(self):
+        result = list(
+            fix_section_data([{"c": "A01", "l": "pt", "t": "Editorial"}], [self.en])
+        )
+        self.assertEqual([{"c": "A01", "l": self.pt, "t": "Editorial"}], result)
 
 
 class LoadIssueSectionsTest(TestCase):
@@ -242,3 +272,29 @@ class TaskUpdateIssuesFromAMIssueSectionsTest(SectionsTestMixin, TestCase):
         task_update_issues_from_amissue.run(user_id=self.user.id, collection_acron="scl")
 
         self.assertEqual(["Artigos"], self.texts())
+
+
+class GetIssueDataFromAMIssueSectionsTest(SectionsTestMixin, TestCase):
+    def test_uses_journal_text_languages(self):
+        en = Language.objects.create(creator=self.user, code2="en")
+        self.journal.text_language.set([self.pt, en])
+        SciELOJournal.objects.create(
+            journal=self.journal, collection=self.collection, issn_scielo="0034-8910"
+        )
+        am_issue = AMIssue(
+            pid="0034-891020180002",
+            collection=self.collection,
+            data={
+                "issue": {
+                    "v65": [{"_": "20180000"}],
+                    "v49": [{"c": "A01", "t": "Editorial"}],
+                }
+            },
+        )
+
+        data = get_issue_data_from_am_issue(am_issue)
+
+        self.assertEqual(
+            {("pt", "Editorial"), ("en", "Editorial")},
+            {(item["l"].code2, item["t"]) for item in data["sections_data"]},
+        )

@@ -199,14 +199,19 @@ def get_issue_data_from_am_issue(am_issue, user=None, verify=False):
 
     issue_dict = rename_issue_dictionary_keys([issue_data], correspondencia_issue)
 
-    # Retornar dados ajustados para Issue
-    extracted_data = extract_data_from_harvested_data(issue_dict, am_issue.pid)
-
     scielo_journal = SciELOJournal.objects.get(
         collection=am_issue.collection,
         issn_scielo=am_issue.pid[:9],
     )
-    extracted_data["journal"] = scielo_journal.journal
+    journal = scielo_journal.journal
+    # idiomas do periódico: identificam o idioma das seções sem idioma
+    text_languages = list(journal.text_language.all()) if journal else None
+
+    # Retornar dados ajustados para Issue
+    extracted_data = extract_data_from_harvested_data(
+        issue_dict, am_issue.pid, text_languages
+    )
+    extracted_data["journal"] = journal
     return extracted_data
 
 

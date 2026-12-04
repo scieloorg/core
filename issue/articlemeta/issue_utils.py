@@ -1,7 +1,7 @@
 import logging
 import sys
 
-from langdetect import DetectorFactory, LangDetectException, detect
+from langdetect import DetectorFactory, LangDetectException, detect_langs
 
 from core.models import Language
 from tracker.models import UnexpectedEvent
@@ -21,7 +21,7 @@ def normalize_markup_done(markup_done):
     return markup_done
 
 
-def extract_data_from_harvested_data(issue_data, pid):
+def extract_data_from_harvested_data(issue_data, pid, text_languages=None):
     volume = issue_data.get("volume")
     number = issue_data.get("number")
     supplement_volume = issue_data.get("supplement_volume")
@@ -87,7 +87,7 @@ def extract_data_from_harvested_data(issue_data, pid):
         "markup_done": markup_done,
         "order": pid[-4:],
         "issue_pid_suffix": pid[-4:],
-        "sections_data": list(fix_section_data(sections_data)),
+        "sections_data": list(fix_section_data(sections_data, text_languages)),
         "bibliographic_strip_list": bibliographic_strip_list,
         "issue_titles": issue_titles,
     }
@@ -112,7 +112,11 @@ def extract_value(value):
         return [x.get("_") for x in value][0]
 
 
-def fix_section_data(sections_data):
+def fix_section_data(sections_data, text_languages=None):
+    """
+    text_languages: idiomas de texto do periódico, usados quando o idioma da
+    seção está ausente ou é desconhecido
+    """
     for item in sections_data:
         section_text = (item.get("t") or "").strip()
         if not section_text:
@@ -133,27 +137,37 @@ def fix_section_data(sections_data):
                 text = text.strip()
                 if not text:
                     continue
-                language = detect_language(text)
-                if not language:
-                    continue
-                yield {
-                    "c": item.get("c"),
-                    "l": language,
-                    "t": text,
-                }
+                for language in detect_languages(text, text_languages):
+                    yield {
+                        "c": item.get("c"),
+                        "l": language,
+                        "t": text,
+                    }
 
 
-def detect_language(text):
+def detect_languages(text, text_languages=None):
+    """
+    Retorna os idiomas do texto da seção:
+    - com text_languages (idiomas do periódico): o mais provável, se for um
+      deles; senão todos, pois o texto pode servir para vários idiomas
+      (ex.: "Editorial", detectado como "ro", em pt, es e en)
+    - sem text_languages: o detectado, se cadastrado; senão "en"
+    """
     try:
-        detected_lang = detect(text)
+        detected_langs = [item.lang for item in detect_langs(text)]
     except LangDetectException:
         # texto sem letras (ex.: "-", "1")
-        return None
-    try:
-        return Language.get(detected_lang)
-    except Language.DoesNotExist:
-        pass
-    try:
-        return Language.get("en")
-    except Language.DoesNotExist:
-        return None
+        return []
+
+    if text_languages:
+        by_code = {language.code2: language for language in text_languages}
+        if detected_langs[0] in by_code:
+            return [by_code[detected_langs[0]]]
+        return list(text_languages)
+
+    for lang in detected_langs[:1] + ["en"]:
+        try:
+            return [Language.get(lang)]
+        except Language.DoesNotExist:
+            pass
+    return []
