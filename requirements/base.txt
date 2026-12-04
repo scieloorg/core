@@ -22,7 +22,7 @@ django-model-utils==5.0.0  # https://github.com/jazzband/django-model-utils
 django-crispy-forms==2.4  # https://github.com/django-crispy-forms/django-crispy-forms
 crispy-bootstrap5==2025.6  # https://github.com/django-crispy-forms/crispy-bootstrap5
 django-compressor==4.5.1  # https://github.com/django-compressor/django-compressor
-django-otp<1.2.0
+django-otp==1.7.6  # https://github.com/django-otp/django-otp - requerido por wagtail-2fa 2.0.0 (>=1.7.0)
 
 
 # ==============================================================================
@@ -35,7 +35,7 @@ django-allauth==65.12.1 # https://github.com/pennersr/django-allauth
 # DJANGO REST FRAMEWORK
 # ==============================================================================
 
-djangorestframework==3.16.1  # https://django-rest-framework.readthedocs.io/
+djangorestframework==3.18.3  # https://django-rest-framework.readthedocs.io/
 djangorestframework-simplejwt==5.5.1  # https://django-rest-framework-simplejwt.readthedocs.io/en/latest/
 
 
@@ -44,13 +44,13 @@ djangorestframework-simplejwt==5.5.1  # https://django-rest-framework-simplejwt.
 # ==============================================================================
 
 # Core
-wagtail==7.2.1  # https://github.com/wagtail/wagtail
+wagtail==8.1  # https://github.com/wagtail/wagtail
 
 # Wagtail Extensions
-wagtail-django-recaptcha==2.1.1  # https://pypi.org/project/wagtail-django-recaptcha/
-wagtail-localize==1.12.2  # https://github.com/wagtail/wagtail-localize
-wagtail-modeladmin==2.2.0  # https://github.com/wagtail/wagtail-modeladmin
-wagtail-2fa==1.7.1  # https://pypi.org/project/wagtail-2fa-new/
+wagtail-django-recaptcha==2.2.0  # https://pypi.org/project/wagtail-django-recaptcha/
+wagtail-localize==1.15  # https://github.com/wagtail/wagtail-localize
+wagtail-modeladmin==2.5.0  # https://github.com/wagtail/wagtail-modeladmin
+wagtail-2fa==2.0.0  # https://pypi.org/project/wagtail-2fa/
 
 # ==============================================================================
 # CACHE & SESSION
@@ -74,7 +74,7 @@ django_celery_results==2.6.0  # https://github.com/celery/django-celery-results
 # Wagtail-Autocomplete
 # https://github.com/wagtail/wagtail-autocomplete
 # ------------------------------------------------------------------------------
-wagtail-autocomplete==0.12.0
+wagtail-autocomplete==1.0.0
 
 # ==============================================================================
 # SEARCH
