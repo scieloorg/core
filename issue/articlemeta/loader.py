@@ -199,14 +199,19 @@ def get_issue_data_from_am_issue(am_issue, user=None, verify=False):
 
     issue_dict = rename_issue_dictionary_keys([issue_data], correspondencia_issue)
 
-    # Retornar dados ajustados para Issue
-    extracted_data = extract_data_from_harvested_data(issue_dict, am_issue.pid)
-
     scielo_journal = SciELOJournal.objects.get(
         collection=am_issue.collection,
         issn_scielo=am_issue.pid[:9],
     )
-    extracted_data["journal"] = scielo_journal.journal
+    journal = scielo_journal.journal
+    # idiomas do periódico: identificam o idioma das seções sem idioma
+    text_languages = list(journal.text_language.all()) if journal else None
+
+    # Retornar dados ajustados para Issue
+    extracted_data = extract_data_from_harvested_data(
+        issue_dict, am_issue.pid, text_languages
+    )
+    extracted_data["journal"] = journal
     return extracted_data
 
 
@@ -315,10 +320,11 @@ def load_issue_sections(user, issue, am_issue=None, issue_data=None, sections_da
         
         sections = _extract_field("sections_data", sections_data, issue_data, am_issue, user)
         if not sections:
-            if '"v49"' in str(issue_data):
-                raise ValueError("No sections found, but issue_data contains 'v49'")
-            if '"v049"' in str(issue_data):
-                raise ValueError("No sections found, but issue_data contains 'v049'")
+            # issue_data tem as chaves já renomeadas (v49 -> sections_data);
+            # verifica nos dados originais do ArticleMeta
+            am_data = ((am_issue and am_issue.data) or {}).get("issue") or {}
+            if am_data.get("v49") or am_data.get("v049"):
+                raise ValueError("No sections found, but ArticleMeta data contains 'v49'")
             return True
         
         coll = collection or (am_issue.collection if am_issue else None)
