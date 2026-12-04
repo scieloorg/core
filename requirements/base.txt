@@ -65,9 +65,9 @@ django-redis==5.4.0  # https://github.com/jazzband/django-redis
 # TASK QUEUE & BACKGROUND JOBS
 # ==============================================================================
 
-celery==5.5.3  # pyup: < 6.0  # https://github.com/celery/celery
-flower==2.0.1  # https://github.com/mher/flower
-django-celery-beat==2.8.1  # https://github.com/celery/django-celery-beat
+celery==5.7.0  # pyup: < 6.0  # https://github.com/celery/celery
+flower==2.2.0  # https://github.com/mher/flower
+django-celery-beat==2.9.0  # https://github.com/celery/django-celery-beat
 django_celery_results==2.6.0  # https://github.com/celery/django-celery-results
 
 
