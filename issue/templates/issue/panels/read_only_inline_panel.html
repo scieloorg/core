@@ -1,0 +1,25 @@
+{% load i18n wagtailadmin_tags %}
+{% comment %}
+    InlinePanel somente leitura (ver issue.panels.ReadOnlyInlinePanel):
+    sem os botões de adicionar, remover e reordenar e sem o JS do InlinePanel.
+{% endcomment %}
+
+{{ self.formset.management_form }}
+
+{% if self.help_text %}
+    {% help_block status="info" %}{{ self.help_text }}{% endhelp_block %}
+{% endif %}
+
+<div id="id_{{ self.formset.prefix }}-FORMS">
+    {% for child in self.children %}
+        {% fragment as panel_id %}inline_child_{{ child.form.prefix }}-panel{% endfragment %}
+        {% fragment as heading %}{{ self.label|capfirst }} {{ forloop.counter }}{% endfragment %}
+        <div id="inline_child_{{ child.form.prefix }}" data-contentpath-disabled>
+            {% panel id=panel_id heading=heading heading_size="label" heading_level="3" %}
+                {{ child.render_form_content }}
+            {% endpanel %}
+        </div>
+    {% empty %}
+        <p>{% trans "No legacy issue linked." %}</p>
+    {% endfor %}
+</div>

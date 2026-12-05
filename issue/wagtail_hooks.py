@@ -1,22 +1,29 @@
 import sys
 
 from django.contrib import messages
-from django.http import HttpResponseRedirect
+from django.urls import include, path, reverse
 from django.utils.translation import gettext_lazy as _
+from wagtail import hooks
+from wagtail.admin.menu import MenuItem
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import (
-    CreateView,
-    EditView,
     SnippetViewSet,
     SnippetViewSetGroup,
 )
 
 from config.menu import get_menu_order
+from core.viewsets import (
+    CommonControlFieldCreateView,
+    CommonControlFieldEditView,
+    CommonControlFieldViewSet,
+    LegacyRecordSnippetViewSet,
+)
 from issue.models import Issue, IssueExporter, AMIssue
+from issue.reports import IssuesWithoutLegacyKeysReportView
 from tracker.models import UnexpectedEvent
 
 
-class AMIssueAdminViewSet(SnippetViewSet):
+class AMIssueAdminViewSet(LegacyRecordSnippetViewSet):
 
     model = AMIssue
     inspect_view_enabled = True
@@ -83,14 +90,14 @@ def register_issue_legacy_keys(request, issue):
     issue.mark_legacy_keys_as_managed_in_core(request.user)
 
 
-class IssueCreateView(CreateView):
+class IssueCreateView(CommonControlFieldCreateView):
     def form_valid(self, form):
-        self.object = form.save_all(self.request.user)
+        response = super().form_valid(form)
         register_issue_legacy_keys(self.request, self.object)
-        return HttpResponseRedirect(self.get_success_url())
+        return response
 
 
-class IssueEditView(EditView):
+class IssueEditView(CommonControlFieldEditView):
     def form_valid(self, form):
         response = super().form_valid(form)
         # salvar sem alteração não transfere o Issue para o core
@@ -109,6 +116,21 @@ class IssueAdminSnippetViewSet(SnippetViewSet):
     menu_order = 150
     add_to_settings_menu = False
     exclude_from_explorer = False
+
+    def get_edit_handler_for_update(self):
+        """
+        Edit handler usado apenas no IssueEditView (definido no modelo em
+        Issue.edit_handler_for_update).
+        """
+        return self.model.edit_handler_for_update.bind_to_model(self.model)
+
+    def get_edit_view_kwargs(self, **kwargs):
+        edit_handler = self.get_edit_handler_for_update()
+        return super().get_edit_view_kwargs(
+            panel=edit_handler,
+            form_class=edit_handler.get_form_class(),
+            **kwargs,
+        )
 
     list_display = (
         "short_identification",
@@ -164,15 +186,8 @@ class IssueAdminSnippetViewSet(SnippetViewSet):
         return qs.none()
 
 
-class IssueExporterCreateView(CreateView):
-    def form_valid(self, form):
-        self.object = form.save_all(self.request.user)
-        return HttpResponseRedirect(self.get_success_url())
-
-
-class IssueExporterAdmin(SnippetViewSet):
+class IssueExporterAdmin(CommonControlFieldViewSet):
     model = IssueExporter
-    add_view_class = IssueExporterCreateView
     inspect_view_enabled = True
     menu_label = _("Issue Exports")
     menu_icon = "folder-open-inverse"
@@ -212,3 +227,47 @@ class IssueAdminSnippetViewSetGroup(SnippetViewSetGroup):
 
 
 register_snippet(IssueAdminSnippetViewSetGroup)
+
+
+# ==============================================================================
+# RELATÓRIOS
+# ==============================================================================
+
+class IssueReportMenuItem(MenuItem):
+    def is_shown(self, request):
+        return IssuesWithoutLegacyKeysReportView.permission_policy.user_has_any_permission(
+            request.user, IssuesWithoutLegacyKeysReportView.any_permission_required
+        )
+
+
+@hooks.register("register_admin_urls")
+def register_issue_report_urls():
+    urlpatterns = [
+        path(
+            "issues-without-legacy-keys/",
+            IssuesWithoutLegacyKeysReportView.as_view(),
+            name="issues_without_legacy_keys",
+        ),
+        path(
+            "issues-without-legacy-keys/results/",
+            IssuesWithoutLegacyKeysReportView.as_view(results_only=True),
+            name="issues_without_legacy_keys_results",
+        ),
+    ]
+    return [
+        path(
+            "reports/issue/",
+            include((urlpatterns, "issue_reports"), namespace="issue_reports"),
+        )
+    ]
+
+
+@hooks.register("register_reports_menu_item")
+def register_issues_without_legacy_keys_menu_item():
+    return IssueReportMenuItem(
+        _("Issues without legacy keys"),
+        reverse("issue_reports:issues_without_legacy_keys"),
+        name="issues-without-legacy-keys",
+        icon_name="warning",
+        order=1100,
+    )
