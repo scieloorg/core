@@ -1,7 +1,10 @@
 import sys
 
 from django.contrib import messages
+from django.urls import include, path, reverse
 from django.utils.translation import gettext_lazy as _
+from wagtail import hooks
+from wagtail.admin.menu import MenuItem
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import (
     SnippetViewSet,
@@ -16,6 +19,7 @@ from core.viewsets import (
     LegacyRecordSnippetViewSet,
 )
 from issue.models import Issue, IssueExporter, AMIssue
+from issue.reports import IssuesWithoutLegacyKeysReportView
 from tracker.models import UnexpectedEvent
 
 
@@ -223,3 +227,47 @@ class IssueAdminSnippetViewSetGroup(SnippetViewSetGroup):
 
 
 register_snippet(IssueAdminSnippetViewSetGroup)
+
+
+# ==============================================================================
+# RELATÓRIOS
+# ==============================================================================
+
+class IssueReportMenuItem(MenuItem):
+    def is_shown(self, request):
+        return IssuesWithoutLegacyKeysReportView.permission_policy.user_has_any_permission(
+            request.user, IssuesWithoutLegacyKeysReportView.any_permission_required
+        )
+
+
+@hooks.register("register_admin_urls")
+def register_issue_report_urls():
+    urlpatterns = [
+        path(
+            "issues-without-legacy-keys/",
+            IssuesWithoutLegacyKeysReportView.as_view(),
+            name="issues_without_legacy_keys",
+        ),
+        path(
+            "issues-without-legacy-keys/results/",
+            IssuesWithoutLegacyKeysReportView.as_view(results_only=True),
+            name="issues_without_legacy_keys_results",
+        ),
+    ]
+    return [
+        path(
+            "reports/issue/",
+            include((urlpatterns, "issue_reports"), namespace="issue_reports"),
+        )
+    ]
+
+
+@hooks.register("register_reports_menu_item")
+def register_issues_without_legacy_keys_menu_item():
+    return IssueReportMenuItem(
+        _("Issues without legacy keys"),
+        reverse("issue_reports:issues_without_legacy_keys"),
+        name="issues-without-legacy-keys",
+        icon_name="warning",
+        order=1100,
+    )
