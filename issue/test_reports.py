@@ -70,6 +70,64 @@ class IssuesWithoutLegacyKeysReportTest(LegacyKeysFlagsTestMixin, TestCase):
 
         self.assertEqual({self.other_year.id}, self.get_issue_ids(response))
 
+    def add_complete_issue(self):
+        complete = Issue.create(
+            user=self.user,
+            journal=self.journal,
+            number="4",
+            volume="52",
+            season=None,
+            year="2018",
+            month=None,
+            supplement=None,
+        )
+        for collection, pid in (
+            (self.scl, "0034-891020180004"),
+            (self.new, "1516-635X20180004"),
+        ):
+            AMIssue.objects.create(
+                pid=pid, collection=collection, creator=self.user, new_record=complete,
+            )
+        return complete
+
+    def test_situation_partial(self):
+        self.add_complete_issue()
+
+        response = self.client.get(self.url, {"situation": "partial"})
+
+        self.assertEqual({self.linked.id}, self.get_issue_ids(response))
+        issue = response.context["object_list"][0]
+        self.assertEqual("new, scl", issue.journal_collections)
+        self.assertEqual("scl", issue.legacy_collections)
+        self.assertEqual("new", issue.missing_collections)
+
+    def test_situation_all(self):
+        self.add_complete_issue()
+
+        response = self.client.get(self.url, {"situation": "all"})
+
+        self.assertEqual(
+            {self.issue.id, self.other_year.id, self.linked.id},
+            self.get_issue_ids(response),
+        )
+
+    def test_situation_none_is_default(self):
+        response = self.client.get(self.url, {"situation": "none"})
+        default = self.client.get(self.url)
+
+        self.assertEqual(
+            self.get_issue_ids(default), self.get_issue_ids(response)
+        )
+
+    def test_export_csv_partial_has_missing_collections(self):
+        response = self.client.get(self.url, {"situation": "partial", "export": "csv"})
+
+        content = b"".join(response.streaming_content).decode("utf-8")
+        lines = content.strip().splitlines()
+        self.assertEqual(2, len(lines))
+        self.assertIn("Collections without legacy key", lines[0])
+        self.assertIn("new", lines[1])
+
     def test_filters_by_collection(self):
         other_journal = self.journal.__class__.objects.create(
             creator=self.user, title="Other Journal"
