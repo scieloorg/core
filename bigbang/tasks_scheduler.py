@@ -105,6 +105,7 @@ def schedule_tasks(username):
     schedule_export_issue_to_articlemeta(username, enabled)
     schedule_export_issues_to_articlemeta(username, enabled)
     schedule_load_issue_from_articlemeta(username, enabled)
+    schedule_complete_issue_legacy_keys(username, enabled)
 
     # Tarefas de journal
     schedule_export_journal_to_articlemeta(username, enabled)
@@ -476,6 +477,30 @@ def schedule_load_issue_from_articlemeta(username, enabled=False):
         run_once=False,
         day_of_week="*",
         hour="8",
+        minute="1",
+    )
+
+
+def schedule_complete_issue_legacy_keys(username, enabled=False):
+    """
+    Agenda a tarefa de completar em lote os AMIssue dos Issue que não têm
+    AMIssue em alguma das coleções do periódico
+    """
+    schedule_task(
+        task="task_complete_issue_legacy_keys",
+        name="task_complete_issue_legacy_keys",
+        kwargs=dict(
+            user_id=None,
+            username=username,
+            collection_acron_list=[],
+            year=None,
+        ),
+        description=_("Complete legacy keys (AMIssue) of issues in batch"),
+        priority=TASK_PRIORITY,
+        enabled=enabled,
+        run_once=False,
+        day_of_week="*",
+        hour="9",
         minute="1",
     )
 
