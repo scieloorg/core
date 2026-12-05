@@ -23,7 +23,7 @@ from journal.models import Journal, JournalTableOfContents
 from location.models import City
 from .exceptions import IssueLegacyKeyConflictError
 from .forms import IssueForm
-from .panels import LegacyIssuesPanel
+from .panels import legacy_issues_inline_panel
 from .utils.extract_digits import _get_digits
 from tracker.models import UnexpectedEvent
 
@@ -42,7 +42,9 @@ class AMIssue(BaseLegacyRecord):
         blank=True,
         null=True,
     )
-    new_record = models.ForeignKey(
+    # ParentalKey para exibir os AMIssue no Issue com InlinePanel (somente
+    # leitura, ver issue.panels.ReadOnlyInlinePanel)
+    new_record = ParentalKey(
         "Issue",
         on_delete=models.SET_NULL,
         null=True,
@@ -190,7 +192,7 @@ class Issue(CommonControlField, ClusterableModel):
     ]
 
     panels_collections = [
-        LegacyIssuesPanel(heading=_("Legacy issues")),
+        legacy_issues_inline_panel(label=_("Legacy issue")),
     ]
 
     edit_handler_for_update = TabbedInterface(
@@ -747,10 +749,9 @@ class Issue(CommonControlField, ClusterableModel):
             if am_issue in self.legacy_issue.all():
                 return True
                 
-            # Adiciona relacionamento
-            self.legacy_issue.add(am_issue)
-            
-            # Atualiza AMIssue com referência ao novo Issue
+            # Atualiza AMIssue com referência ao novo Issue (não usa
+            # legacy_issue.add, que com ParentalKey só altera a relação em
+            # memória até o Issue ser salvo)
             am_issue.new_record = self
             am_issue.status = "completed"
             am_issue.updated_by = user
