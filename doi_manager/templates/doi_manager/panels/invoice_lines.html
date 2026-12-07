@@ -1,0 +1,36 @@
+{% load i18n %}
+{% if lines %}
+    <table class="listing">
+        <thead>
+            <tr>
+                <th>{% trans "Record type" %}</th>
+                <th>{% trans "Category" %}</th>
+                <th>{% trans "Quantity" %}</th>
+                <th>{% trans "Unit fee" %}</th>
+                <th>{% trans "Amount" %}</th>
+                <th>{% trans "DOI registration fee" %}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for line in lines %}
+                <tr>
+                    <td>{{ line.get_record_type_display }}</td>
+                    <td>{{ line.get_category_display }}</td>
+                    <td>{{ line.quantity }}</td>
+                    <td>{{ line.unit_fee }}</td>
+                    <td>{{ line.amount }}</td>
+                    <td>{{ line.fee|default:"-" }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+        <tfoot>
+            <tr>
+                <th colspan="4">{% trans "Total" %}</th>
+                <th>{{ invoice.total }} {{ invoice.currency|default:"" }}</th>
+                <th></th>
+            </tr>
+        </tfoot>
+    </table>
+{% else %}
+    <p>{% trans "Save the invoice as draft to calculate its lines." %}</p>
+{% endif %}
