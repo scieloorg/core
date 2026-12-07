@@ -1,6 +1,7 @@
-from django.urls import include, path
+from django.urls import include, path, reverse
 from django.utils.translation import gettext_lazy as _
 from wagtail import hooks
+from wagtail.admin.menu import MenuItem
 from wagtail.admin.panels import FieldPanel
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSetGroup
@@ -16,6 +17,11 @@ from doi_manager.models import (
     DOIRegistrationFee,
     JournalDOIPrefix,
 )
+from doi_manager.reports import (
+    DOIExpensesReportView,
+    DOIRegistrationResultsReportView,
+    DOIReportView,
+)
 from doi_manager.views import (
     CommonControlFieldSnippetViewSet,
     CrossRefConfigurationIndexView,
@@ -23,6 +29,7 @@ from doi_manager.views import (
     DOIDepositActionView,
     DOIDepositIndexView,
     DOIDepositRequestView,
+    DOIExportIdView,
     UserScopedViewSet,
 )
 
@@ -212,3 +219,62 @@ def register_doi_manager_urls():
         ),
     ]
     return [path("doi-manager/", include((urlpatterns, "doi_manager"), namespace="doi_manager"))]
+
+
+# ==============================================================================
+# RELATÓRIOS
+# ==============================================================================
+
+
+class DOIReportMenuItem(MenuItem):
+    def is_shown(self, request):
+        return DOIReportView.permission_policy.user_has_any_permission(
+            request.user, DOIReportView.any_permission_required
+        )
+
+
+@hooks.register("register_admin_urls")
+def register_doi_manager_report_urls():
+    urlpatterns = [
+        path("results/", DOIRegistrationResultsReportView.as_view(), name="results"),
+        path(
+            "results/results/",
+            DOIRegistrationResultsReportView.as_view(results_only=True),
+            name="results_results",
+        ),
+        path("results/export-id/", DOIExportIdView.as_view(), name="export_id"),
+        path("expenses/", DOIExpensesReportView.as_view(), name="expenses"),
+        path(
+            "expenses/results/",
+            DOIExpensesReportView.as_view(results_only=True),
+            name="expenses_results",
+        ),
+    ]
+    return [
+        path(
+            "reports/doi/",
+            include((urlpatterns, "doi_manager_reports"), namespace="doi_manager_reports"),
+        )
+    ]
+
+
+@hooks.register("register_reports_menu_item")
+def register_doi_registration_results_menu_item():
+    return DOIReportMenuItem(
+        _("DOI registration results"),
+        reverse("doi_manager_reports:results"),
+        name="doi-registration-results",
+        icon_name="link",
+        order=800,
+    )
+
+
+@hooks.register("register_reports_menu_item")
+def register_doi_expenses_menu_item():
+    return DOIReportMenuItem(
+        _("DOI expenses"),
+        reverse("doi_manager_reports:expenses"),
+        name="doi-expenses",
+        icon_name="table",
+        order=810,
+    )
