@@ -2,8 +2,9 @@
 Resultados do depósito de DOI (equivalente às páginas do doi_request):
 
 - DOIRegistrationResultsReportView: resultado de cada DOI depositado (página
-  de depósitos do doi_request), com filtros por situação, prefixo,
-  responsável, periódico, coleção, ano de publicação e data do depósito
+  de depósitos do doi_request), com busca por DOI / PID e filtros por
+  situação, prefixo, responsável, periódico (título, acrônimo ou ISSN),
+  coleção, ano de publicação e data do depósito
 - DOIExpensesReportView: custos por mês e responsável pelo depósito
   (páginas de despesas do doi_request), com registros novos recentes e
   antigos e atualizações, pela taxa vigente na data do depósito
@@ -81,7 +82,7 @@ class DOIDepositItemFilterSet(WagtailFilterSet):
         distinct=True,
     )
     journal = django_filters.CharFilter(
-        label=_("Journal"), field_name="journal__title", lookup_expr="icontains"
+        label=_("Journal (title, acronym or ISSN)"), method="filter_journal"
     )
     publication_year = django_filters.NumberFilter(label=_("Publication year"))
     deposit_date = django_filters.DateFromToRangeFilter(
@@ -95,6 +96,16 @@ class DOIDepositItemFilterSet(WagtailFilterSet):
         model = DOIDepositItem
         fields = []
 
+    def filter_journal(self, queryset, name, value):
+        value = value.strip()
+        return queryset.filter(
+            Q(journal__title__icontains=value)
+            | Q(journal__scielojournal__journal_acron__iexact=value)
+            | Q(journal__scielojournal__issn_scielo=value)
+            | Q(journal__official__issn_print=value)
+            | Q(journal__official__issn_electronic=value)
+        ).distinct()
+
     def filter_doi_or_pid(self, queryset, name, value):
         value = value.strip()
         return queryset.filter(
@@ -102,8 +113,10 @@ class DOIDepositItemFilterSet(WagtailFilterSet):
         )
 
 
-def get_deposit_edit_url(item):
-    return reverse("wagtailsnippets_doi_manager_doideposit:edit", args=[quote(item.deposit_id)])
+def get_deposit_inspect_url(item):
+    return reverse(
+        "wagtailsnippets_doi_manager_doideposit:inspect", args=[quote(item.deposit_id)]
+    )
 
 
 class DOIReportView(ReportView):
@@ -119,7 +132,7 @@ class DOIRegistrationResultsReportView(DOIReportView):
     index_results_url_name = "doi_manager_reports:results_results"
 
     columns = [
-        TitleColumn("doi", label=_("DOI"), get_url=get_deposit_edit_url),
+        TitleColumn("doi", label=_("DOI"), get_url=get_deposit_inspect_url),
         Column("pid_v2", label=_("PID v2")),
         Column("journal", label=_("Journal")),
         Column("publication_year", label=_("Publication year")),
