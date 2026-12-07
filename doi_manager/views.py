@@ -133,8 +133,10 @@ PREFIX_USER_LOOKUP = "crossref_accounts__users"
 
 class DOIDepositRequestView(WagtailAdminTemplateMixin, FormView):
     """
-    Disparo manual do depósito de artigos (PID v2, PID v3 ou DOI) em um
-    prefixo em que o usuário pode depositar
+    Disparo manual do depósito de uma lista de artigos (PID v2, PID v3 ou
+    DOI), pela primeira vez ou reprocessando. O prefixo de cada artigo vem do
+    histórico de prefixos do periódico (ou do prefixo informado); só são
+    depositados os artigos de prefixos em que o usuário pode depositar
     """
 
     form_class = DOIDepositRequestForm
@@ -161,6 +163,33 @@ class DOIDepositRequestView(WagtailAdminTemplateMixin, FormView):
             **kwargs,
         )
 
+    def get_articles_allowed(self, articles, crossref_configuration=None):
+        """
+        Separa os artigos cujo prefixo (pelo histórico do periódico) permite
+        o depósito pelo usuário. Artigos sem prefixo aplicável entram, para
+        que o depósito "não aplicável" registre o motivo
+        """
+        # Evita importação circular
+        from doi_manager.deposit import DepositNotApplicable, get_main_doi
+        from doi_manager.models import CrossrefAccount
+
+        allowed = []
+        not_allowed = []
+        permissions = {}
+        for article in articles:
+            try:
+                prefix = get_main_doi(article, crossref_configuration)[1]
+            except DepositNotApplicable:
+                prefix = crossref_configuration
+            key = prefix.pk if prefix else None
+            if key not in permissions:
+                permissions[key] = CrossrefAccount.user_can_deposit(self.request.user, prefix)
+            if permissions[key]:
+                allowed.append(article)
+            else:
+                not_allowed.append(article)
+        return allowed, not_allowed
+
     def form_valid(self, form):
         # Evita importação circular
         from doi_manager.deposit import find_articles
@@ -168,14 +197,17 @@ class DOIDepositRequestView(WagtailAdminTemplateMixin, FormView):
 
         crossref_configuration = form.cleaned_data["crossref_configuration"]
         articles, not_found = find_articles(form.cleaned_data["identifiers"])
+        articles, not_allowed = self.get_articles_allowed(articles, crossref_configuration)
         for article in articles:
             task_deposit_article.apply_async(
                 kwargs=dict(
                     article_id=article.pk,
-                    crossref_configuration_id=crossref_configuration.pk,
+                    crossref_configuration_id=(
+                        crossref_configuration.pk if crossref_configuration else None
+                    ),
                     user_id=self.request.user.pk,
                     trigger=choices.DEPOSIT_TRIGGER_MANUAL,
-                    skip_deposited=form.cleaned_data["skip_deposited"],
+                    skip_deposited=form.skip_deposited,
                 )
             )
         if articles:
@@ -187,6 +219,12 @@ class DOIDepositRequestView(WagtailAdminTemplateMixin, FormView):
             messages.warning(
                 self.request,
                 _("Articles not found: %(items)s") % {"items": ", ".join(not_found)},
+            )
+        if not_allowed:
+            messages.warning(
+                self.request,
+                _("You cannot deposit the DOI prefix of: %(items)s")
+                % {"items": ", ".join(a.pid_v2 or a.pid_v3 or str(a.pk) for a in not_allowed)},
             )
         return redirect("wagtailsnippets_doi_manager_doideposit:list")
 
@@ -425,3 +463,80 @@ class DOIExportIdView(View):
         )
         response["Content-Disposition"] = 'attachment; filename="doi.id"'
         return response
+
+
+class DOIDepositInspectView(UserScopedInspectView):
+    """
+    Detalhes do depósito (página deposit do doi_request): dados do depósito,
+    DOIs e resultado, linha do tempo, XML enviado e respostas da Crossref
+    """
+
+    template_name = "doi_manager/deposit_inspect.html"
+    max_xml_size = 1024 * 1024
+
+    def get_deposit_xml(self):
+        deposit_file = self.object.deposit_file
+        if not deposit_file:
+            return None
+        try:
+            deposit_file.open("rb")
+            try:
+                content = deposit_file.read(self.max_xml_size + 1)
+            finally:
+                deposit_file.close()
+        except (OSError, ValueError):
+            return _("Unable to read the deposit XML")
+        text = content[: self.max_xml_size].decode("utf-8", errors="replace")
+        if len(content) > self.max_xml_size:
+            text += "\n…"
+        return text
+
+    @cached_property
+    def can_deposit(self):
+        # Evita importação circular
+        from doi_manager.models import CrossrefAccount
+
+        return CrossrefAccount.user_can_deposit(
+            self.request.user, self.object.crossref_configuration
+        )
+
+    def get_action_urls(self):
+        urls = []
+        if not self.can_deposit:
+            return urls
+        if self.object.article_id:
+            urls.append(
+                (
+                    _("Deposit again"),
+                    reverse("doi_manager:deposit_action", args=[self.object.pk, "deposit_again"]),
+                    "upload",
+                )
+            )
+        if self.object.status == choices.DEPOSIT_STATUS_SUBMITTED:
+            urls.append(
+                (
+                    _("Check status"),
+                    reverse("doi_manager:deposit_action", args=[self.object.pk, "check_status"]),
+                    "resubmit",
+                )
+            )
+        return urls
+
+    @cached_property
+    def header_more_buttons(self):
+        buttons = list(super().header_more_buttons)
+        for priority, (label, url, icon) in enumerate(self.get_action_urls(), start=30):
+            buttons.append(Button(label, url=url, icon_name=icon, priority=priority))
+        return buttons
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        deposit = self.object
+        context.update(
+            deposit=deposit,
+            items=deposit.items.select_related("article", "journal"),
+            events=deposit.events.all(),
+            deposit_xml=self.get_deposit_xml(),
+            action_urls=self.get_action_urls(),
+        )
+        return context
