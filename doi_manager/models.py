@@ -3,12 +3,12 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Value, When
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from modelcluster.fields import ParentalKey
 from modelcluster.models import ClusterableModel
-from wagtail.admin.panels import FieldPanel, InlinePanel
+from wagtail.admin.panels import FieldPanel, InlinePanel, MultiFieldPanel
 from wagtailautocomplete.edit_handlers import AutocompletePanel
 
 from core.forms import CoreAdminModelForm
@@ -18,7 +18,7 @@ from . import choices, credentials
 from .crossref_client import CrossrefClient
 from .exceptions import DOIRegistrationFeeNotFoundError
 from .forms import DOIDepositForm, DOIInvoiceForm
-from .panels import DOIInvoiceLinesPanel
+from .panels import DOIDepositEventsPanel, DOIInvoiceLinesPanel
 
 
 class DOIDepositor(CommonControlField):
@@ -84,6 +84,11 @@ class CrossRefConfiguration(CommonControlField, ClusterableModel):
 
     Um prefixo pode ser usado por um periódico (depósito no nível do
     periódico) ou por um conjunto de periódicos (ver JournalDOIPrefix).
+
+    Cada prefixo tem a sua configuração de depósito (no doi_request, uma
+    instalação por prefixo, configurada por variáveis de ambiente): depósito
+    automático ligado / desligado, conta Crossref usada, servidor (produção
+    ou teste), política de Crossmark e criação de DOI para artigos sem DOI.
     """
 
     prefix = models.CharField(_("Prefix"), null=True, blank=True, max_length=10)
@@ -101,10 +106,60 @@ class CrossRefConfiguration(CommonControlField, ClusterableModel):
     depositor_email_address = models.EmailField(_("Depositor e-mail"), null=True, blank=True, max_length=64)
     registrant = models.CharField(_("Registrant"), null=True, blank=True, max_length=64)
 
+    # configuração do depósito
+    auto_deposit = models.BooleanField(
+        _("Automatic deposit"),
+        default=False,
+        help_text=_(
+            "Deposit periodically the DOI of the articles of the journals "
+            "of this prefix. The deposit can also be triggered manually."
+        ),
+    )
+    deposit_account = models.ForeignKey(
+        "CrossrefAccount",
+        verbose_name=_("Crossref account for the deposit"),
+        related_name="+",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        help_text=_(
+            "Used by the automatic deposit and when the user who triggers "
+            "the deposit has no Crossref account with password"
+        ),
+    )
+    crossref_server = models.CharField(
+        _("Crossref server"),
+        max_length=16,
+        choices=choices.CROSSREF_SERVER,
+        default=choices.CROSSREF_SERVER_PRODUCTION,
+    )
+    crossmark_policy = models.CharField(
+        _("Crossmark policy (URL or DOI)"), max_length=255, null=True, blank=True
+    )
+    suggest_doi = models.BooleanField(
+        _("Create DOI for articles without DOI"),
+        default=False,
+        help_text=_("The DOI is the prefix followed by the article PID v2"),
+    )
+    last_auto_deposit_at = models.DateTimeField(
+        _("Last automatic deposit"), null=True, blank=True
+    )
+
     base_form_class = CoreAdminModelForm
     panels = [
         FieldPanel("prefix"),
         AutocompletePanel("depositor"),
+        MultiFieldPanel(
+            [
+                FieldPanel("auto_deposit"),
+                FieldPanel("deposit_account"),
+                FieldPanel("crossref_server"),
+                FieldPanel("crossmark_policy"),
+                FieldPanel("suggest_doi"),
+                FieldPanel("last_auto_deposit_at", read_only=True),
+            ],
+            heading=_("Deposit settings"),
+        ),
         InlinePanel("journal_periods", label=_("Journal")),
     ]
 
@@ -133,6 +188,40 @@ class CrossRefConfiguration(CommonControlField, ClusterableModel):
             return _("Journal")
         return None
 
+    def clean(self):
+        super().clean()
+        account = self.deposit_account
+        if account and self.pk and not account.prefixes.filter(pk=self.pk).exists():
+            raise ValidationError(
+                {"deposit_account": _("The Crossref account is not allowed in this prefix")}
+            )
+        if self.auto_deposit and not (account and account.is_active):
+            raise ValidationError(
+                {
+                    "deposit_account": _(
+                        "Inform an active Crossref account for the automatic deposit"
+                    )
+                }
+            )
+
+    def get_deposit_account(self, user=None):
+        """
+        Conta Crossref usada no depósito: a conta com senha do usuário
+        autorizada no prefixo; senão, a conta do prefixo (deposit_account)
+        """
+        if user and user.is_authenticated:
+            account = (
+                CrossrefAccount.objects.filter(is_active=True, users=user, prefixes=self)
+                .filter(
+                    Q(password_env_var__gt="") | Q(password_secret_file__gt="")
+                )
+                .first()
+            )
+            if account:
+                return account
+        if self.deposit_account and self.deposit_account.is_active:
+            return self.deposit_account
+
     @property
     def data(self):
         source = self.depositor or self
@@ -140,6 +229,7 @@ class CrossRefConfiguration(CommonControlField, ClusterableModel):
             "depositor_name": source.depositor_name or "depositor_name",
             "depositor_email_address": source.depositor_email_address or "depositor_email_address",
             "registrant": source.registrant or "registrant",
+            "crossmark_policy": self.crossmark_policy,
         }
 
     @classmethod
@@ -362,6 +452,9 @@ class DOIDeposit(CommonControlField, ClusterableModel):
     Guarda o XML enviado, a resposta da Crossref e, em items, o resultado de
     cada DOI. O responsável pelo depósito é registrado no momento do
     depósito, pois o responsável pelo prefixo pode mudar.
+
+    Os depósitos automáticos e os disparados pela interface (ver
+    doi_manager.deposit) são de um artigo; events é a linha do tempo.
     """
 
     crossref_configuration = models.ForeignKey(
@@ -396,6 +489,20 @@ class DOIDeposit(CommonControlField, ClusterableModel):
         blank=True,
         on_delete=models.SET_NULL,
     )
+    article = models.ForeignKey(
+        "article.Article",
+        verbose_name=_("Article"),
+        related_name="+",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    trigger = models.CharField(
+        _("Trigger"),
+        max_length=16,
+        choices=choices.DEPOSIT_TRIGGER,
+        default=choices.DEPOSIT_TRIGGER_MANUAL,
+    )
     batch_id = models.CharField(_("Batch ID"), max_length=64, null=True, blank=True)
     submission_id = models.CharField(
         _("Crossref submission ID"), max_length=64, null=True, blank=True
@@ -411,6 +518,9 @@ class DOIDeposit(CommonControlField, ClusterableModel):
         _("Deposit XML"), upload_to="doi_deposits/", null=True, blank=True
     )
     response = models.TextField(_("Crossref response"), null=True, blank=True)
+    feedback = models.TextField(_("Crossref result"), null=True, blank=True)
+    last_checked_at = models.DateTimeField(_("Last result check"), null=True, blank=True)
+    n_checks = models.PositiveIntegerField(_("Result checks"), default=0)
     notes = models.TextField(_("Notes"), null=True, blank=True)
 
     base_form_class = DOIDepositForm
@@ -419,14 +529,20 @@ class DOIDeposit(CommonControlField, ClusterableModel):
         FieldPanel("crossref_account"),
         FieldPanel("depositor", read_only=True),
         FieldPanel("deposited_by", read_only=True),
+        FieldPanel("article", read_only=True),
+        FieldPanel("trigger", read_only=True),
         FieldPanel("batch_id"),
         FieldPanel("submission_id"),
         FieldPanel("deposit_date"),
         FieldPanel("status"),
         FieldPanel("deposit_file"),
         FieldPanel("response"),
+        FieldPanel("feedback", read_only=True),
+        FieldPanel("last_checked_at", read_only=True),
+        FieldPanel("n_checks", read_only=True),
         FieldPanel("notes"),
         InlinePanel("items", label=_("DOI")),
+        DOIDepositEventsPanel(heading=_("Events")),
     ]
 
     class Meta:
@@ -476,6 +592,11 @@ class DOIDeposit(CommonControlField, ClusterableModel):
             self.status = choices.DEPOSIT_STATUS_FAILURE
         self.save()
         return self.status
+
+    def add_event(self, stage, status, title, detail=None):
+        return DOIDepositEvent.objects.create(
+            deposit=self, stage=stage, status=status, title=title, detail=detail
+        )
 
     def add_article(self, article, doi=None, user=None):
         """
@@ -542,6 +663,15 @@ class DOIDepositItem(CommonControlField):
         default=choices.ITEM_STATUS_PENDING,
     )
     message = models.TextField(_("Message"), null=True, blank=True)
+    # resultado da Crossref: True "added" (registro novo), False "updated"
+    # (atualização), vazio: indefinido (ver DOIInvoice.annotate_is_update)
+    is_new_registration = models.BooleanField(
+        _("New registration"), null=True, blank=True
+    )
+    # DOIs das referências resolvidos pela Crossref: [[número, DOI], ...]
+    resolved_citations = models.JSONField(
+        _("Resolved citations"), null=True, blank=True
+    )
 
     panels = [
         FieldPanel("doi"),
@@ -551,6 +681,7 @@ class DOIDepositItem(CommonControlField):
         FieldPanel("publication_year"),
         FieldPanel("status"),
         FieldPanel("message"),
+        FieldPanel("is_new_registration", read_only=True),
     ]
 
     class Meta:
@@ -593,6 +724,32 @@ class DOIDepositItem(CommonControlField):
         if self.publication_year >= deposit_date.year - current_years:
             return choices.CONTENT_CURRENT
         return choices.CONTENT_BACKFILE
+
+
+class DOIDepositEvent(models.Model):
+    """
+    Evento da linha do tempo do depósito (como LogEvent do doi_request)
+    """
+
+    deposit = models.ForeignKey(
+        DOIDeposit,
+        verbose_name=_("DOI deposit"),
+        related_name="events",
+        on_delete=models.CASCADE,
+    )
+    created = models.DateTimeField(_("Date"), auto_now_add=True)
+    stage = models.CharField(_("Stage"), max_length=16, choices=choices.EVENT_STAGE)
+    status = models.CharField(_("Status"), max_length=16, choices=choices.EVENT_STATUS)
+    title = models.CharField(_("Event"), max_length=255)
+    detail = models.TextField(_("Detail"), null=True, blank=True)
+
+    class Meta:
+        verbose_name = _("DOI deposit event")
+        verbose_name_plural = _("DOI deposit events")
+        ordering = ["created", "pk"]
+
+    def __str__(self):
+        return self.title
 
 
 class DOIRegistrationFee(CommonControlField):
@@ -755,8 +912,10 @@ class DOIInvoice(CommonControlField):
     @staticmethod
     def annotate_is_update(items):
         """
-        is_update: o DOI já tinha sido registrado com sucesso antes (por
-        qualquer responsável), ou seja, não é um registro novo
+        is_update: o registro não é novo. Vale o resultado da Crossref
+        ("added" / "updated", em is_new_registration); se indefinido, é
+        atualização se o DOI já tinha sido registrado com sucesso antes (por
+        qualquer responsável)
         """
         earlier = DOIDepositItem.objects.filter(
             doi__iexact=OuterRef("doi"),
@@ -768,7 +927,14 @@ class DOIInvoice(CommonControlField):
                 pk__lt=OuterRef("pk"),
             )
         )
-        return items.annotate(is_update=Exists(earlier))
+        return items.annotate(
+            is_update=Case(
+                When(is_new_registration=True, then=Value(False)),
+                When(is_new_registration=False, then=Value(True)),
+                default=Exists(earlier),
+                output_field=BooleanField(),
+            )
+        )
 
     def get_missing_fees(self):
         """
