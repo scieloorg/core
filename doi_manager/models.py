@@ -13,6 +13,9 @@ from wagtailautocomplete.edit_handlers import AutocompletePanel
 from core.forms import CoreAdminModelForm
 from core.models import CommonControlField
 
+from . import choices
+from .forms import DOIDepositForm
+
 
 class DOIDepositor(CommonControlField):
     """
@@ -306,3 +309,244 @@ class CrossrefAccount(CommonControlField):
         return cls.objects.filter(
             is_active=True, users=user, prefixes=crossref_configuration
         ).exists()
+
+
+class DOIDeposit(CommonControlField, ClusterableModel):
+    """
+    Depósito (submissão) de DOI na Crossref: um lote (doi_batch_id) de
+    registros de um prefixo.
+
+    Guarda o XML enviado, a resposta da Crossref e, em items, o resultado de
+    cada DOI. O responsável pelo depósito é registrado no momento do
+    depósito, pois o responsável pelo prefixo pode mudar.
+    """
+
+    crossref_configuration = models.ForeignKey(
+        CrossRefConfiguration,
+        verbose_name=_("DOI prefix"),
+        related_name="deposits",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    depositor = models.ForeignKey(
+        DOIDepositor,
+        verbose_name=_("DOI depositor"),
+        related_name="deposits",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    crossref_account = models.ForeignKey(
+        "CrossrefAccount",
+        verbose_name=_("Crossref account"),
+        related_name="deposits",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    deposited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("Deposited by"),
+        related_name="+",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    batch_id = models.CharField(_("Batch ID"), max_length=64, null=True, blank=True)
+    submission_id = models.CharField(
+        _("Crossref submission ID"), max_length=64, null=True, blank=True
+    )
+    deposit_date = models.DateTimeField(_("Deposit date"), null=True, blank=True)
+    status = models.CharField(
+        _("Status"),
+        max_length=16,
+        choices=choices.DEPOSIT_STATUS,
+        default=choices.DEPOSIT_STATUS_PREPARED,
+    )
+    deposit_file = models.FileField(
+        _("Deposit XML"), upload_to="doi_deposits/", null=True, blank=True
+    )
+    response = models.TextField(_("Crossref response"), null=True, blank=True)
+    notes = models.TextField(_("Notes"), null=True, blank=True)
+
+    base_form_class = DOIDepositForm
+    panels = [
+        AutocompletePanel("crossref_configuration"),
+        FieldPanel("crossref_account"),
+        FieldPanel("depositor", read_only=True),
+        FieldPanel("deposited_by", read_only=True),
+        FieldPanel("batch_id"),
+        FieldPanel("submission_id"),
+        FieldPanel("deposit_date"),
+        FieldPanel("status"),
+        FieldPanel("deposit_file"),
+        FieldPanel("response"),
+        FieldPanel("notes"),
+        InlinePanel("items", label=_("DOI")),
+    ]
+
+    class Meta:
+        verbose_name = _("DOI deposit")
+        verbose_name_plural = _("DOI deposits")
+        ordering = ["-deposit_date", "-created"]
+        indexes = [
+            models.Index(fields=["batch_id"]),
+            models.Index(fields=["deposit_date"]),
+            models.Index(fields=["status"]),
+        ]
+
+    def __str__(self):
+        return f"{self.crossref_configuration or ''} {self.batch_id or ''} {self.deposit_date or ''}".strip()
+
+    def save(self, *args, **kwargs):
+        # o responsável é o do prefixo no momento do depósito
+        if self.depositor_id is None and self.crossref_configuration_id:
+            self.depositor_id = self.crossref_configuration.depositor_id
+        super().save(*args, **kwargs)
+
+    @property
+    def n_items(self):
+        return self.items.count()
+
+    @property
+    def n_success(self):
+        return self.items.filter(status=choices.ITEM_STATUS_SUCCESS).count()
+
+    @property
+    def n_failure(self):
+        return self.items.filter(status=choices.ITEM_STATUS_FAILURE).count()
+
+    def update_status_from_items(self):
+        """
+        Atualiza o status do depósito a partir do resultado dos itens já
+        processados pela Crossref
+        """
+        statuses = set(self.items.values_list("status", flat=True))
+        if not statuses or choices.ITEM_STATUS_PENDING in statuses:
+            return self.status
+        if statuses == {choices.ITEM_STATUS_SUCCESS}:
+            self.status = choices.DEPOSIT_STATUS_SUCCESS
+        elif choices.ITEM_STATUS_SUCCESS in statuses:
+            self.status = choices.DEPOSIT_STATUS_PARTIAL
+        else:
+            self.status = choices.DEPOSIT_STATUS_FAILURE
+        self.save()
+        return self.status
+
+    def add_article(self, article, doi=None, user=None):
+        """
+        Adiciona ao depósito o DOI do artigo, com periódico e ano de
+        publicação, necessários para o cálculo da fatura
+        """
+        if not doi:
+            doi_obj = article.doi.exclude(value__isnull=True).exclude(value="").first()
+            doi = doi_obj.value if doi_obj else None
+        if not doi:
+            raise ValueError(f"{article} has no DOI")
+        return DOIDepositItem.objects.create(
+            deposit=self,
+            doi=doi,
+            article=article,
+            creator=user,
+        )
+
+
+class DOIDepositItem(CommonControlField):
+    """
+    DOI de um depósito, com o resultado do registro na Crossref.
+
+    publication_year define se o registro é recente (current content) ou
+    antigo (backfile) para a fatura.
+    """
+
+    deposit = ParentalKey(
+        DOIDeposit,
+        verbose_name=_("DOI deposit"),
+        related_name="items",
+        on_delete=models.CASCADE,
+    )
+    doi = models.CharField(_("DOI"), max_length=100)
+    article = models.ForeignKey(
+        "article.Article",
+        verbose_name=_("Article"),
+        related_name="+",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    journal = models.ForeignKey(
+        "journal.Journal",
+        verbose_name=_("Journal"),
+        related_name="+",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    record_type = models.CharField(
+        _("Record type"),
+        max_length=32,
+        choices=choices.RECORD_TYPE,
+        default=choices.RECORD_TYPE_JOURNAL_ARTICLE,
+    )
+    publication_year = models.PositiveSmallIntegerField(
+        _("Publication year"), null=True, blank=True
+    )
+    status = models.CharField(
+        _("Status"),
+        max_length=16,
+        choices=choices.ITEM_STATUS,
+        default=choices.ITEM_STATUS_PENDING,
+    )
+    message = models.TextField(_("Message"), null=True, blank=True)
+
+    panels = [
+        FieldPanel("doi"),
+        FieldPanel("article", read_only=True),
+        AutocompletePanel("journal"),
+        FieldPanel("record_type"),
+        FieldPanel("publication_year"),
+        FieldPanel("status"),
+        FieldPanel("message"),
+    ]
+
+    class Meta:
+        verbose_name = _("DOI deposit item")
+        verbose_name_plural = _("DOI deposit items")
+        indexes = [
+            models.Index(fields=["doi"]),
+            models.Index(fields=["status"]),
+            models.Index(fields=["publication_year"]),
+        ]
+
+    def __str__(self):
+        return self.doi
+
+    def save(self, *args, **kwargs):
+        if self.article_id is None and self.doi:
+            # Evita importação circular
+            from article.models import Article
+
+            self.article = Article.objects.filter(doi__value__iexact=self.doi).first()
+        if self.article_id:
+            if self.journal_id is None:
+                self.journal_id = self.article.journal_id
+            if self.publication_year is None and self.article.pub_date_year:
+                try:
+                    self.publication_year = int(self.article.pub_date_year)
+                except (TypeError, ValueError):
+                    pass
+        super().save(*args, **kwargs)
+
+    def content_category(self, current_years=2):
+        """
+        Registro recente (current content): publicado no ano do depósito ou
+        nos current_years anteriores; senão, antigo (backfile).
+        Sem ano de publicação, é considerado recente.
+        """
+        deposit_date = self.deposit.deposit_date
+        if not self.publication_year or not deposit_date:
+            return choices.CONTENT_CURRENT
+        if self.publication_year >= deposit_date.year - current_years:
+            return choices.CONTENT_CURRENT
+        return choices.CONTENT_BACKFILE
