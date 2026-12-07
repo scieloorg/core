@@ -1,3 +1,4 @@
+from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
@@ -101,3 +102,50 @@ class DOIInvoiceForm(CoreAdminModelForm):
         if commit and instance.status == choices.INVOICE_STATUS_DRAFT:
             instance.calculate(self.for_user)
         return instance
+
+
+class DOIDepositRequestForm(forms.Form):
+    """
+    Disparo manual do depósito (como a página deposit_request do
+    doi_request): artigos por PID v2, PID v3 ou DOI, um por linha, em um
+    prefixo em que o usuário pode depositar
+    """
+
+    crossref_configuration = forms.ModelChoiceField(
+        label=_("DOI prefix"), queryset=None
+    )
+    identifiers = forms.CharField(
+        label=_("Articles"),
+        widget=forms.Textarea(attrs={"rows": 10}),
+        help_text=_("PID v2, PID v3 or DOI, one per line"),
+    )
+    skip_deposited = forms.BooleanField(
+        label=_("Skip DOI already deposited with success"),
+        required=False,
+        initial=True,
+    )
+
+    max_identifiers = 1000
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Evita importação circular
+        from doi_manager.deposit import get_prefixes_user_can_deposit
+
+        self.fields["crossref_configuration"].queryset = get_prefixes_user_can_deposit(
+            user
+        ).order_by("prefix")
+
+    def clean_identifiers(self):
+        identifiers = []
+        for line in self.cleaned_data["identifiers"].splitlines():
+            value = line.strip()
+            if value and value not in identifiers:
+                identifiers.append(value)
+        if not identifiers:
+            raise ValidationError(_("Inform at least one article"))
+        if len(identifiers) > self.max_identifiers:
+            raise ValidationError(
+                _("Inform at most %(n)s articles") % {"n": self.max_identifiers}
+            )
+        return identifiers
