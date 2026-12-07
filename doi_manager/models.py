@@ -1,9 +1,11 @@
 import os
+from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from modelcluster.fields import ParentalKey
 from modelcluster.models import ClusterableModel
@@ -14,7 +16,9 @@ from core.forms import CoreAdminModelForm
 from core.models import CommonControlField
 
 from . import choices
-from .forms import DOIDepositForm
+from .exceptions import DOIRegistrationFeeNotFoundError
+from .forms import DOIDepositForm, DOIInvoiceForm
+from .panels import DOIInvoiceLinesPanel
 
 
 class DOIDepositor(CommonControlField):
@@ -550,3 +554,285 @@ class DOIDepositItem(CommonControlField):
         if self.publication_year >= deposit_date.year - current_years:
             return choices.CONTENT_CURRENT
         return choices.CONTENT_BACKFILE
+
+
+class DOIRegistrationFee(CommonControlField):
+    """
+    Taxa de registro de DOI por tipo de registro, válida em um período.
+
+    Registro recente (current content): publicado no ano do depósito ou nos
+    current_years anos anteriores; senão, registro antigo (backfile).
+    """
+
+    record_type = models.CharField(
+        _("Record type"),
+        max_length=32,
+        choices=choices.RECORD_TYPE,
+        default=choices.RECORD_TYPE_JOURNAL_ARTICLE,
+    )
+    start_date = models.DateField(_("Start date"))
+    end_date = models.DateField(_("End date"), null=True, blank=True)
+    current_fee = models.DecimalField(
+        _("Current content fee"), max_digits=10, decimal_places=2
+    )
+    backfile_fee = models.DecimalField(
+        _("Backfile content fee"), max_digits=10, decimal_places=2
+    )
+    currency = models.CharField(_("Currency"), max_length=3, default="USD")
+    current_years = models.PositiveSmallIntegerField(
+        _("Previous years considered current content"), default=2
+    )
+
+    base_form_class = CoreAdminModelForm
+    panels = [
+        FieldPanel("record_type"),
+        FieldPanel("start_date"),
+        FieldPanel("end_date"),
+        FieldPanel("current_fee"),
+        FieldPanel("backfile_fee"),
+        FieldPanel("currency"),
+        FieldPanel("current_years"),
+    ]
+
+    class Meta:
+        verbose_name = _("DOI registration fee")
+        verbose_name_plural = _("DOI registration fees")
+        ordering = ["record_type", "-start_date"]
+
+    def __str__(self):
+        return f"{self.get_record_type_display()} {self.start_date} - {self.end_date or '...'}"
+
+    def clean(self):
+        super().clean()
+        if self.end_date and self.end_date < self.start_date:
+            raise ValidationError(
+                {"end_date": _("End date must be equal to or after start date")}
+            )
+        overlapping = DOIRegistrationFee.objects.filter(
+            JournalDOIPrefix.period_filter(self.start_date, self.end_date),
+            record_type=self.record_type,
+        )
+        if self.pk:
+            overlapping = overlapping.exclude(pk=self.pk)
+        if overlapping.exists():
+            raise ValidationError(
+                _("There is already a fee for this record type in this period")
+            )
+
+    @classmethod
+    def get(cls, record_type, date):
+        """
+        Taxa do tipo de registro válida na data (DoesNotExist se não houver)
+        """
+        fee = (
+            cls.objects.filter(
+                JournalDOIPrefix.period_filter(date, date), record_type=record_type
+            )
+            .order_by("-start_date")
+            .first()
+        )
+        if not fee:
+            raise cls.DoesNotExist(f"{record_type} {date}")
+        return fee
+
+    def get_unit_fee(self, category):
+        if category == choices.CONTENT_CURRENT:
+            return self.current_fee
+        if category == choices.CONTENT_BACKFILE:
+            return self.backfile_fee
+        return Decimal("0")
+
+
+class DOIInvoice(CommonControlField):
+    """
+    Fatura dos registros de DOI de um responsável pelo depósito em um
+    período (por data do depósito).
+
+    Só o primeiro registro bem-sucedido de cada DOI é cobrado, com a taxa
+    de registro recente ou antigo (ver DOIRegistrationFee); depósitos
+    posteriores do mesmo DOI são atualizações e não são cobrados.
+    """
+
+    depositor = models.ForeignKey(
+        DOIDepositor,
+        verbose_name=_("DOI depositor"),
+        related_name="invoices",
+        on_delete=models.PROTECT,
+    )
+    start_date = models.DateField(_("Start date"))
+    end_date = models.DateField(_("End date"))
+    status = models.CharField(
+        _("Status"),
+        max_length=16,
+        choices=choices.INVOICE_STATUS,
+        default=choices.INVOICE_STATUS_DRAFT,
+    )
+    currency = models.CharField(_("Currency"), max_length=3, null=True, blank=True)
+    total = models.DecimalField(
+        _("Total"), max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    calculated_at = models.DateTimeField(_("Calculated at"), null=True, blank=True)
+    notes = models.TextField(_("Notes"), null=True, blank=True)
+
+    base_form_class = DOIInvoiceForm
+    panels = [
+        AutocompletePanel("depositor"),
+        FieldPanel("start_date"),
+        FieldPanel("end_date"),
+        FieldPanel("status"),
+        FieldPanel("notes"),
+        FieldPanel("currency", read_only=True),
+        FieldPanel("total", read_only=True),
+        FieldPanel("calculated_at", read_only=True),
+        DOIInvoiceLinesPanel(heading=_("Invoice lines")),
+    ]
+
+    class Meta:
+        verbose_name = _("DOI invoice")
+        verbose_name_plural = _("DOI invoices")
+        ordering = ["-start_date", "depositor"]
+
+    def __str__(self):
+        return f"{self.depositor} {self.start_date} - {self.end_date}"
+
+    def clean(self):
+        super().clean()
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValidationError(
+                {"end_date": _("End date must be equal to or after start date")}
+            )
+
+    def get_deposited_items(self):
+        """
+        DOI registrados com sucesso nos depósitos do responsável no período
+        """
+        return DOIDepositItem.objects.filter(
+            status=choices.ITEM_STATUS_SUCCESS,
+            deposit__depositor=self.depositor,
+            deposit__deposit_date__date__gte=self.start_date,
+            deposit__deposit_date__date__lte=self.end_date,
+        ).select_related("deposit")
+
+    @staticmethod
+    def annotate_is_update(items):
+        """
+        is_update: o DOI já tinha sido registrado com sucesso antes (por
+        qualquer responsável), ou seja, não é um registro novo
+        """
+        earlier = DOIDepositItem.objects.filter(
+            doi__iexact=OuterRef("doi"),
+            status=choices.ITEM_STATUS_SUCCESS,
+        ).filter(
+            Q(deposit__deposit_date__lt=OuterRef("deposit__deposit_date"))
+            | Q(
+                deposit__deposit_date=OuterRef("deposit__deposit_date"),
+                pk__lt=OuterRef("pk"),
+            )
+        )
+        return items.annotate(is_update=Exists(earlier))
+
+    def get_missing_fees(self):
+        """
+        Lista de (record_type, data) dos registros novos sem taxa cadastrada
+        """
+        missing = set()
+        items = self.annotate_is_update(self.get_deposited_items()).filter(
+            is_update=False
+        )
+        for item in items:
+            deposit_date = item.deposit.deposit_date.date()
+            try:
+                DOIRegistrationFee.get(item.record_type, deposit_date)
+            except DOIRegistrationFee.DoesNotExist:
+                missing.add((item.record_type, deposit_date))
+        return sorted(missing)
+
+    def calculate(self, user=None):
+        """
+        Recalcula as linhas e o total da fatura:
+
+        - registros novos: agrupados por tipo de registro, categoria
+          (recente / antigo) e taxa vigente na data do depósito
+        - atualizações: quantidade por tipo de registro, sem custo
+        """
+        lines = {}
+        currencies = set()
+        missing = set()
+        items = self.annotate_is_update(self.get_deposited_items())
+        for item in items:
+            deposit_date = item.deposit.deposit_date.date()
+            if item.is_update:
+                key = (item.record_type, choices.INVOICE_LINE_UPDATE, None)
+            else:
+                try:
+                    fee = DOIRegistrationFee.get(item.record_type, deposit_date)
+                except DOIRegistrationFee.DoesNotExist:
+                    missing.add((item.record_type, deposit_date))
+                    continue
+                currencies.add(fee.currency)
+                category = item.content_category(fee.current_years)
+                key = (item.record_type, category, fee)
+            lines[key] = lines.get(key, 0) + 1
+
+        if missing:
+            raise DOIRegistrationFeeNotFoundError(sorted(missing))
+        if len(currencies) > 1:
+            raise ValueError(f"DOI registration fees with different currencies: {currencies}")
+
+        self.lines.all().delete()
+        total = Decimal("0")
+        for (record_type, category, fee), quantity in sorted(
+            lines.items(), key=lambda item: (item[0][0], item[0][1], str(item[0][2]))
+        ):
+            unit_fee = fee.get_unit_fee(category) if fee else Decimal("0")
+            amount = unit_fee * quantity
+            total += amount
+            DOIInvoiceLine.objects.create(
+                invoice=self,
+                record_type=record_type,
+                category=category,
+                fee=fee,
+                quantity=quantity,
+                unit_fee=unit_fee,
+                amount=amount,
+                creator=user,
+            )
+        self.total = total
+        self.currency = currencies.pop() if currencies else None
+        self.calculated_at = timezone.now()
+        self.save()
+        return self.total
+
+
+class DOIInvoiceLine(CommonControlField):
+    invoice = models.ForeignKey(
+        DOIInvoice,
+        verbose_name=_("DOI invoice"),
+        related_name="lines",
+        on_delete=models.CASCADE,
+    )
+    record_type = models.CharField(
+        _("Record type"), max_length=32, choices=choices.RECORD_TYPE
+    )
+    category = models.CharField(
+        _("Category"), max_length=16, choices=choices.INVOICE_LINE_CATEGORY
+    )
+    fee = models.ForeignKey(
+        DOIRegistrationFee,
+        verbose_name=_("DOI registration fee"),
+        related_name="+",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    quantity = models.PositiveIntegerField(_("Quantity"))
+    unit_fee = models.DecimalField(_("Unit fee"), max_digits=10, decimal_places=2)
+    amount = models.DecimalField(_("Amount"), max_digits=12, decimal_places=2)
+
+    class Meta:
+        verbose_name = _("DOI invoice line")
+        verbose_name_plural = _("DOI invoice lines")
+        ordering = ["record_type", "category"]
+
+    def __str__(self):
+        return f"{self.get_record_type_display()} - {self.get_category_display()}: {self.quantity}"
