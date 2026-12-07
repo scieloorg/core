@@ -1,4 +1,3 @@
-import os
 from decimal import Decimal
 
 from django.conf import settings
@@ -15,7 +14,8 @@ from wagtailautocomplete.edit_handlers import AutocompletePanel
 from core.forms import CoreAdminModelForm
 from core.models import CommonControlField
 
-from . import choices
+from . import choices, credentials
+from .crossref_client import CrossrefClient
 from .exceptions import DOIRegistrationFeeNotFoundError
 from .forms import DOIDepositForm, DOIInvoiceForm
 from .panels import DOIInvoiceLinesPanel
@@ -244,8 +244,9 @@ class CrossrefAccount(CommonControlField):
     usuários do sistema vinculados a uma conta autorizada no prefixo (users)
     podem realizar e alterar os depósitos (além dos superusuários).
 
-    A senha não é guardada no banco: password_env_var indica a variável de
-    ambiente que contém a senha da conta.
+    A senha não é guardada no banco: password_source indica onde está a
+    senha (variável de ambiente ou arquivo de segredo) e password_env_var /
+    password_secret_file a referência a ela (ver doi_manager.credentials).
     """
 
     depositor = models.ForeignKey(
@@ -256,12 +257,26 @@ class CrossrefAccount(CommonControlField):
     )
     login = models.CharField(_("Crossref login (user or e-mail)"), max_length=100)
     role = models.CharField(_("Crossref role"), max_length=100, null=True, blank=True)
+    password_source = models.CharField(
+        _("Password source"),
+        max_length=16,
+        choices=choices.PASSWORD_SOURCE,
+        default=choices.PASSWORD_SOURCE_ENV_VAR,
+        help_text=_("The password is not stored in the database"),
+    )
     password_env_var = models.CharField(
         _("Environment variable with the password"),
         max_length=100,
         null=True,
         blank=True,
         help_text=_("The password is not stored in the database"),
+    )
+    password_secret_file = models.CharField(
+        _("Secret file with the password"),
+        max_length=255,
+        null=True,
+        blank=True,
+        help_text=_("File name in the secrets directory (for example, /run/secrets)"),
     )
     prefixes = models.ManyToManyField(
         CrossRefConfiguration,
@@ -282,7 +297,9 @@ class CrossrefAccount(CommonControlField):
         AutocompletePanel("depositor"),
         FieldPanel("login"),
         FieldPanel("role"),
+        FieldPanel("password_source"),
         FieldPanel("password_env_var"),
+        FieldPanel("password_secret_file"),
         AutocompletePanel("prefixes"),
         FieldPanel("users"),
         FieldPanel("is_active"),
@@ -296,10 +313,32 @@ class CrossrefAccount(CommonControlField):
     def __str__(self):
         return f"{self.login} ({self.depositor})"
 
+    def clean(self):
+        super().clean()
+        if not (self.password_env_var or self.password_secret_file):
+            # conta sem senha configurada: serve para autorizar usuários, mas
+            # não para o depósito automático
+            return
+        errors = credentials.check_password_reference(
+            self.password_source, self.password_env_var, self.password_secret_file
+        )
+        if errors:
+            raise ValidationError(errors)
+
     @property
     def password(self):
-        if self.password_env_var:
-            return os.environ.get(self.password_env_var)
+        """
+        Senha lida na origem configurada (CrossrefPasswordError se não houver)
+        """
+        return credentials.get_password(
+            self.password_source, self.password_env_var, self.password_secret_file
+        )
+
+    def get_client(self, server=None):
+        """
+        Cliente da Crossref autenticado com esta conta
+        """
+        return CrossrefClient(self.login, self.password, server=server)
 
     @classmethod
     def user_can_deposit(cls, user, crossref_configuration):
