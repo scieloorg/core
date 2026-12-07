@@ -120,6 +120,11 @@ def schedule_tasks(username):
     # Tarefas de bigbang
     schedule_bigbang_start(username, enabled)
 
+    # Tarefas de DOI: habilitadas, pois o depósito automático é ligado /
+    # desligado em cada prefixo (CrossRefConfiguration.auto_deposit)
+    schedule_doi_auto_deposit(username, enabled=True)
+    schedule_doi_check_pending_deposits(username, enabled=True)
+
 
 # ==============================================================================
 # TAREFAS DE ARTICLE MANTIDAS
@@ -567,4 +572,51 @@ def schedule_fix_pid_provider_xmls_status(username, enabled=False):
         day_of_week="*",
         hour="*",
         minute="1",
+    )
+
+# ==============================================================================
+# TAREFAS DE DOI
+# ==============================================================================
+
+def schedule_doi_auto_deposit(username, enabled=False):
+    """
+    Agenda o depósito automático de DOI dos prefixos com depósito
+    automático ligado
+    """
+    schedule_task(
+        task="doi_manager.tasks.task_auto_deposit",
+        name="doi_manager.tasks.task_auto_deposit",
+        kwargs=dict(
+            username=username,
+            user_id=None,
+            crossref_configuration_ids=None,
+            from_date=None,
+            until_date=None,
+        ),
+        description=_("Deposit DOI of the prefixes with automatic deposit"),
+        priority=TASK_PRIORITY,
+        enabled=enabled,
+        run_once=False,
+        day_of_week="*",
+        hour="5",
+        minute="1",
+    )
+
+
+def schedule_doi_check_pending_deposits(username, enabled=False):
+    """
+    Agenda a consulta do resultado dos depósitos de DOI enviados à Crossref
+    e ainda sem resultado
+    """
+    schedule_task(
+        task="doi_manager.tasks.task_check_pending_deposits",
+        name="doi_manager.tasks.task_check_pending_deposits",
+        kwargs=dict(username=username, user_id=None),
+        description=_("Check the result of the DOI deposits sent to Crossref"),
+        priority=TASK_PRIORITY,
+        enabled=enabled,
+        run_once=False,
+        day_of_week="*",
+        hour="*/6",
+        minute="31",
     )

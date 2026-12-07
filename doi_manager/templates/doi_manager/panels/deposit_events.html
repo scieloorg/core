@@ -1,0 +1,27 @@
+{% load i18n %}
+{% if events %}
+    <table class="listing">
+        <thead>
+            <tr>
+                <th>{% trans "Date" %}</th>
+                <th>{% trans "Stage" %}</th>
+                <th>{% trans "Status" %}</th>
+                <th>{% trans "Event" %}</th>
+                <th>{% trans "Detail" %}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for event in events %}
+                <tr>
+                    <td>{{ event.created|date:"SHORT_DATETIME_FORMAT" }}</td>
+                    <td>{{ event.get_stage_display }}</td>
+                    <td>{{ event.get_status_display }}</td>
+                    <td>{{ event.title }}</td>
+                    <td>{% if event.detail %}<pre style="white-space: pre-wrap; max-height: 12em; overflow: auto;">{{ event.detail }}</pre>{% endif %}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% else %}
+    <p>{% trans "No events." %}</p>
+{% endif %}

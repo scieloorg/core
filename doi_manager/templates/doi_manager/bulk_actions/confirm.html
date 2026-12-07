@@ -1,0 +1,36 @@
+{% extends 'wagtailadmin/bulk_actions/confirmation/base.html' %}
+{% load i18n wagtailadmin_tags %}
+
+{% block titletag %}{{ view.display_name }} - {{ model_opts.verbose_name_plural|capfirst }}{% endblock %}
+
+{% block header %}
+    {% include "wagtailadmin/shared/header.html" with title=view.display_name subtitle=model_opts.verbose_name_plural|capfirst icon=header_icon only %}
+{% endblock header %}
+
+{% block items_with_access %}
+    {% if items %}
+        <p>{{ confirmation_message }}</p>
+        <ul>
+            {% for deposit in items %}
+                <li><a href="{{ deposit.edit_url }}" target="_blank" rel="noreferrer">{{ deposit.item }}</a> ({{ deposit.item.get_status_display }})</li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+{% endblock items_with_access %}
+
+{% block items_with_no_access %}
+    {% if items_with_no_access %}
+        {% trans "These deposits are out of your scope, you cannot deposit with their DOI prefix or the action does not apply to them" as no_access_msg %}
+        {% include 'wagtailsnippets/bulk_actions/list_items_with_no_access.html' with items=items_with_no_access no_access_msg=no_access_msg %}
+    {% endif %}
+{% endblock items_with_no_access %}
+
+{% block form_section %}
+    {% if items %}
+        {% trans "Yes" as action_button_text %}
+        {% trans "No" as no_action_button_text %}
+        {% include 'wagtailadmin/bulk_actions/confirmation/form.html' %}
+    {% else %}
+        {% include 'wagtailadmin/bulk_actions/confirmation/go_back.html' %}
+    {% endif %}
+{% endblock form_section %}
