@@ -268,3 +268,32 @@ class DOIInvoiceAdminTest(InvoiceTestMixin, TestCase):
         self.assertEqual(200, response.status_code)
         self.assertTrue(response.context["form"].non_field_errors())
         self.assertFalse(DOIInvoice.objects.exists())
+
+
+class DOIInvoiceCrossrefResultTest(InvoiceTestMixin, TestCase):
+    """
+    O resultado da Crossref (added / updated) prevalece sobre o histórico
+    de depósitos, que pode não ter os registros anteriores ao sistema
+    """
+
+    def test_crossref_result_prevails(self):
+        self.add_fee(date(2020, 1, 1))
+        # registrado antes do sistema: sem histórico, mas a Crossref
+        # responde "updated"
+        updated = self.deposit(dt(2024, 2, 10), [("10.1590/old", 2024, SUCCESS)])
+        updated.items.update(is_new_registration=False)
+        # com histórico, mas a Crossref responde "added"
+        self.deposit(dt(2023, 1, 10), [("10.1590/x", 2023, SUCCESS)])
+        added = self.deposit(dt(2024, 2, 11), [("10.1590/x", 2023, SUCCESS)])
+        added.items.update(is_new_registration=True)
+
+        invoice = self.invoice()
+        invoice.calculate()
+
+        self.assertEqual(
+            [
+                (choices.CONTENT_CURRENT, 1, Decimal("1.00"), Decimal("1.00")),
+                (choices.INVOICE_LINE_UPDATE, 1, Decimal("0.00"), Decimal("0.00")),
+            ],
+            self.lines(invoice),
+        )
