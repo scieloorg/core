@@ -451,7 +451,7 @@ class ManualTriggerViewTest(PipelineTestMixin, TestCase):
             {
                 "crossref_configuration": self.prefix_new.pk,
                 "identifiers": "S0001-00012020000100001\nunknown\n",
-                "skip_deposited": "on",
+                "mode": "pending",
             },
         )
 
@@ -460,6 +460,7 @@ class ManualTriggerViewTest(PipelineTestMixin, TestCase):
         self.assertEqual(article.pk, kwargs["article_id"])
         self.assertEqual(self.user.pk, kwargs["user_id"])
         self.assertEqual(choices.DEPOSIT_TRIGGER_MANUAL, kwargs["trigger"])
+        self.assertTrue(kwargs["skip_deposited"])
 
     @mock.patch("doi_manager.tasks.task_deposit_article.apply_async")
     def test_prefix_not_allowed(self, apply_async):
@@ -467,7 +468,7 @@ class ManualTriggerViewTest(PipelineTestMixin, TestCase):
 
         response = self.client.post(
             self.url,
-            {"crossref_configuration": self.prefix_old.pk, "identifiers": "x"},
+            {"crossref_configuration": self.prefix_old.pk, "identifiers": "x", "mode": "pending"},
         )
 
         self.assertEqual(200, response.status_code)
