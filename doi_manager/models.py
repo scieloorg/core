@@ -1,3 +1,6 @@
+import os
+
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
@@ -224,3 +227,82 @@ class JournalDOIPrefix(CommonControlField):
             .first()
         )
         return item.crossref_configuration if item else None
+
+
+class CrossrefAccount(CommonControlField):
+    """
+    Conta (usuário / e-mail) no sistema da Crossref usada para depositar.
+
+    A permissão de gerir os depósitos de um prefixo vem da conta: só os
+    usuários do sistema vinculados a uma conta autorizada no prefixo (users)
+    podem realizar e alterar os depósitos (além dos superusuários).
+
+    A senha não é guardada no banco: password_env_var indica a variável de
+    ambiente que contém a senha da conta.
+    """
+
+    depositor = models.ForeignKey(
+        DOIDepositor,
+        verbose_name=_("DOI depositor"),
+        related_name="crossref_accounts",
+        on_delete=models.CASCADE,
+    )
+    login = models.CharField(_("Crossref login (user or e-mail)"), max_length=100)
+    role = models.CharField(_("Crossref role"), max_length=100, null=True, blank=True)
+    password_env_var = models.CharField(
+        _("Environment variable with the password"),
+        max_length=100,
+        null=True,
+        blank=True,
+        help_text=_("The password is not stored in the database"),
+    )
+    prefixes = models.ManyToManyField(
+        CrossRefConfiguration,
+        verbose_name=_("DOI prefixes"),
+        related_name="crossref_accounts",
+        blank=True,
+    )
+    users = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("Users allowed to deposit"),
+        related_name="crossref_accounts",
+        blank=True,
+    )
+    is_active = models.BooleanField(_("Active"), default=True)
+
+    base_form_class = CoreAdminModelForm
+    panels = [
+        AutocompletePanel("depositor"),
+        FieldPanel("login"),
+        FieldPanel("role"),
+        FieldPanel("password_env_var"),
+        AutocompletePanel("prefixes"),
+        FieldPanel("users"),
+        FieldPanel("is_active"),
+    ]
+
+    class Meta:
+        verbose_name = _("Crossref account")
+        verbose_name_plural = _("Crossref accounts")
+        unique_together = [("depositor", "login")]
+
+    def __str__(self):
+        return f"{self.login} ({self.depositor})"
+
+    @property
+    def password(self):
+        if self.password_env_var:
+            return os.environ.get(self.password_env_var)
+
+    @classmethod
+    def user_can_deposit(cls, user, crossref_configuration):
+        """
+        Indica se o usuário pode realizar / alterar depósitos no prefixo
+        """
+        if not user or not user.is_authenticated:
+            return False
+        if user.is_superuser:
+            return True
+        return cls.objects.filter(
+            is_active=True, users=user, prefixes=crossref_configuration
+        ).exists()
