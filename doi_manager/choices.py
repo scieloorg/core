@@ -49,3 +49,22 @@ CONTENT_CATEGORY = [
     (CONTENT_CURRENT, _("Current content")),
     (CONTENT_BACKFILE, _("Backfile content")),
 ]
+
+# linhas da fatura: registros novos recentes e antigos são cobrados;
+# atualizações (DOI já registrado antes) não são cobradas
+INVOICE_LINE_UPDATE = "update"
+
+INVOICE_LINE_CATEGORY = CONTENT_CATEGORY + [
+    (INVOICE_LINE_UPDATE, _("Update (not charged)")),
+]
+
+# situação da fatura
+INVOICE_STATUS_DRAFT = "draft"
+INVOICE_STATUS_ISSUED = "issued"
+INVOICE_STATUS_PAID = "paid"
+
+INVOICE_STATUS = [
+    (INVOICE_STATUS_DRAFT, _("Draft")),
+    (INVOICE_STATUS_ISSUED, _("Issued")),
+    (INVOICE_STATUS_PAID, _("Paid")),
+]
