@@ -28,6 +28,20 @@ class UserScopedCreateView(CommonControlFieldSaveMixin, CreateView):
     pass
 
 
+class CommonControlFieldEditView(CommonControlFieldSaveMixin, EditView):
+    pass
+
+
+class CommonControlFieldSnippetViewSet(SnippetViewSet):
+    """
+    ViewSet sem restrição por periódico (por exemplo, a tabela de taxas),
+    que grava creator e updated_by
+    """
+
+    add_view_class = UserScopedCreateView
+    edit_view_class = CommonControlFieldEditView
+
+
 class UserScopedObjectMixin:
     """
     Nega acesso a objetos fora do escopo do usuário (ver
