@@ -1,4 +1,6 @@
+from django.urls import include, path
 from django.utils.translation import gettext_lazy as _
+from wagtail import hooks
 from wagtail.admin.panels import FieldPanel
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSetGroup
@@ -14,7 +16,15 @@ from doi_manager.models import (
     DOIRegistrationFee,
     JournalDOIPrefix,
 )
-from doi_manager.views import CommonControlFieldSnippetViewSet, UserScopedViewSet
+from doi_manager.views import (
+    CommonControlFieldSnippetViewSet,
+    CrossRefConfigurationIndexView,
+    CrossRefConfigurationRunDepositView,
+    DOIDepositActionView,
+    DOIDepositIndexView,
+    DOIDepositRequestView,
+    UserScopedViewSet,
+)
 
 
 class DOIDepositorViewSet(UserScopedViewSet):
@@ -45,8 +55,17 @@ class CrossRefConfigurationViewSet(UserScopedViewSet):
     icon = "tag"
     menu_order = 200
     inspect_view_enabled = True
-    list_display = ("prefix", "depositor", "level", "updated")
-    list_filter = ("depositor",)
+    index_view_class = CrossRefConfigurationIndexView
+    list_display = (
+        "prefix",
+        "depositor",
+        "level",
+        "auto_deposit",
+        "crossref_server",
+        "last_auto_deposit_at",
+        "updated",
+    )
+    list_filter = ("depositor", "auto_deposit", "crossref_server")
     search_fields = ("prefix", "depositor__name")
 
 
@@ -93,18 +112,27 @@ class DOIDepositViewSet(UserScopedViewSet):
     icon = "upload"
     menu_order = 500
     inspect_view_enabled = True
+    index_view_class = DOIDepositIndexView
     list_display = (
         "__str__",
         "crossref_configuration",
+        "article",
         "depositor",
+        "trigger",
         "deposit_date",
         "status",
         "n_items",
         "n_success",
         "n_failure",
     )
-    list_filter = ("status", "crossref_configuration", "depositor")
-    search_fields = ("batch_id", "submission_id", "items__doi")
+    list_filter = ("status", "trigger", "crossref_configuration", "depositor")
+    search_fields = (
+        "batch_id",
+        "submission_id",
+        "items__doi",
+        "article__pid_v2",
+        "article__pid_v3",
+    )
 
 
 class DOIRegistrationFeeViewSet(CommonControlFieldSnippetViewSet):
@@ -166,3 +194,21 @@ class DOIManagerViewSetGroup(SnippetViewSetGroup):
 
 
 register_snippet(DOIManagerViewSetGroup)
+
+
+@hooks.register("register_admin_urls")
+def register_doi_manager_urls():
+    urlpatterns = [
+        path("deposit/request/", DOIDepositRequestView.as_view(), name="deposit_request"),
+        path(
+            "deposit/<int:pk>/<str:action>/",
+            DOIDepositActionView.as_view(),
+            name="deposit_action",
+        ),
+        path(
+            "prefix/<int:pk>/run-deposit/",
+            CrossRefConfigurationRunDepositView.as_view(),
+            name="run_deposit",
+        ),
+    ]
+    return [path("doi-manager/", include((urlpatterns, "doi_manager"), namespace="doi_manager"))]
