@@ -17,6 +17,7 @@ from doi_manager.models import (
     DOIRegistrationFee,
     JournalDOIPrefix,
 )
+from doi_manager.bulk_actions import CheckStatusBulkAction, DepositAgainBulkAction
 from doi_manager.reports import (
     DOIExpensesReportView,
     DOIRegistrationResultsReportView,
@@ -28,6 +29,7 @@ from doi_manager.views import (
     CrossRefConfigurationRunDepositView,
     DOIDepositActionView,
     DOIDepositIndexView,
+    DOIDepositInspectView,
     DOIDepositRequestView,
     DOIExportIdView,
     UserScopedViewSet,
@@ -120,6 +122,7 @@ class DOIDepositViewSet(UserScopedViewSet):
     menu_order = 500
     inspect_view_enabled = True
     index_view_class = DOIDepositIndexView
+    inspect_view_class = DOIDepositInspectView
     list_display = (
         "__str__",
         "crossref_configuration",
@@ -132,7 +135,7 @@ class DOIDepositViewSet(UserScopedViewSet):
         "n_success",
         "n_failure",
     )
-    list_filter = ("status", "trigger", "crossref_configuration", "depositor")
+    list_filter = ("status", "trigger", "crossref_configuration", "depositor", "deposit_date")
     search_fields = (
         "batch_id",
         "submission_id",
@@ -278,3 +281,7 @@ def register_doi_expenses_menu_item():
         icon_name="table",
         order=810,
     )
+
+
+hooks.register("register_bulk_action", DepositAgainBulkAction)
+hooks.register("register_bulk_action", CheckStatusBulkAction)
