@@ -5,6 +5,7 @@ from django.test import TestCase
 from django.utils.translation import gettext_lazy as _
 
 from core.users.models import User
+from doi_manager.exceptions import CrossrefPasswordError
 from doi_manager.models import CrossRefConfiguration, DOIDepositor, JournalDOIPrefix
 from journal.models import Journal
 
@@ -208,4 +209,5 @@ class CrossrefAccountTest(DOIManagerTestMixin, TestCase):
         with patch.dict("os.environ", {"CROSSREF_TEST_PASSWORD": "secret"}):
             self.assertEqual("secret", self.account.password)
         self.account.password_env_var = None
-        self.assertIsNone(self.account.password)
+        with self.assertRaises(CrossrefPasswordError):
+            self.account.password
