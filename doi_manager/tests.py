@@ -166,3 +166,46 @@ class PopulateMigrationTest(TestCase):
         migration.populate(apps, None)
         self.assertEqual(1, DOIDepositor.objects.count())
         self.assertEqual(1, JournalDOIPrefix.objects.count())
+
+
+class CrossrefAccountTest(DOIManagerTestMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        from doi_manager.models import CrossrefAccount
+
+        self.account = CrossrefAccount.objects.create(
+            depositor=self.depositor,
+            login="deposit@example.org",
+            password_env_var="CROSSREF_TEST_PASSWORD",
+        )
+        self.account.prefixes.add(self.prefix)
+        self.other_prefix = CrossRefConfiguration.objects.create(prefix="10.5935")
+
+    def test_user_can_deposit_only_if_linked_to_account_of_prefix(self):
+        from doi_manager.models import CrossrefAccount
+
+        self.assertFalse(CrossrefAccount.user_can_deposit(self.user, self.prefix))
+
+        self.account.users.add(self.user)
+        self.assertTrue(CrossrefAccount.user_can_deposit(self.user, self.prefix))
+        self.assertFalse(CrossrefAccount.user_can_deposit(self.user, self.other_prefix))
+
+        self.account.is_active = False
+        self.account.save()
+        self.assertFalse(CrossrefAccount.user_can_deposit(self.user, self.prefix))
+
+    def test_superuser_can_deposit(self):
+        from doi_manager.models import CrossrefAccount
+
+        admin = User.objects.create_superuser(
+            username="admin", email="admin@example.org", password="admin"
+        )
+        self.assertTrue(CrossrefAccount.user_can_deposit(admin, self.other_prefix))
+
+    def test_password_comes_from_environment(self):
+        from unittest.mock import patch
+
+        with patch.dict("os.environ", {"CROSSREF_TEST_PASSWORD": "secret"}):
+            self.assertEqual("secret", self.account.password)
+        self.account.password_env_var = None
+        self.assertIsNone(self.account.password)
