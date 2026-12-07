@@ -68,3 +68,21 @@ INVOICE_STATUS = [
     (INVOICE_STATUS_ISSUED, _("Issued")),
     (INVOICE_STATUS_PAID, _("Paid")),
 ]
+
+# origem da senha da conta Crossref (a senha não é guardada no banco)
+PASSWORD_SOURCE_ENV_VAR = "env_var"
+PASSWORD_SOURCE_SECRET_FILE = "secret_file"
+
+PASSWORD_SOURCE = [
+    (PASSWORD_SOURCE_ENV_VAR, _("Environment variable")),
+    (PASSWORD_SOURCE_SECRET_FILE, _("Secret file (Docker / Kubernetes secret)")),
+]
+
+# servidor da Crossref: produção ou teste (test.crossref.org)
+CROSSREF_SERVER_PRODUCTION = "production"
+CROSSREF_SERVER_TEST = "test"
+
+CROSSREF_SERVER = [
+    (CROSSREF_SERVER_PRODUCTION, _("Production")),
+    (CROSSREF_SERVER_TEST, _("Test")),
+]
