@@ -8,6 +8,7 @@ from config.menu import get_menu_order
 from doi_manager.models import (
     CrossrefAccount,
     CrossRefConfiguration,
+    DOIDeposit,
     DOIDepositor,
     JournalDOIPrefix,
 )
@@ -76,6 +77,34 @@ class CrossrefAccountViewSet(UserScopedViewSet):
     search_fields = ("login", "role", "depositor__name")
 
 
+class DOIDepositViewSet(UserScopedViewSet):
+    """
+    Depósitos de DOI: listados para os usuários do escopo dos periódicos do
+    prefixo; realizar e alterar exige conta Crossref autorizada no prefixo
+    (ver DOIDepositForm)
+    """
+
+    model = DOIDeposit
+    journal_lookup = "crossref_configuration__journal_periods__journal"
+    user_lookup = "crossref_configuration__crossref_accounts__users"
+    menu_label = _("DOI deposits")
+    icon = "upload"
+    menu_order = 500
+    inspect_view_enabled = True
+    list_display = (
+        "__str__",
+        "crossref_configuration",
+        "depositor",
+        "deposit_date",
+        "status",
+        "n_items",
+        "n_success",
+        "n_failure",
+    )
+    list_filter = ("status", "crossref_configuration", "depositor")
+    search_fields = ("batch_id", "submission_id", "items__doi")
+
+
 class DOIManagerViewSetGroup(SnippetViewSetGroup):
     menu_label = _("DOI")
     menu_icon = "link"
@@ -85,6 +114,7 @@ class DOIManagerViewSetGroup(SnippetViewSetGroup):
         CrossRefConfigurationViewSet,
         JournalDOIPrefixViewSet,
         CrossrefAccountViewSet,
+        DOIDepositViewSet,
     )
 
 
