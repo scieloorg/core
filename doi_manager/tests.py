@@ -43,8 +43,18 @@ class CrossRefConfigurationDataTest(DOIManagerTestMixin, TestCase):
                 "depositor_name": "dep_a",
                 "depositor_email_address": "dep_a@example.org",
                 "registrant": "Registrant A",
+                "crossmark_policy": None,
             },
             CrossRefConfiguration.get_data("10.1590"),
+        )
+
+    def test_data_has_crossmark_policy(self):
+        self.prefix.crossmark_policy = "https://example.org/crossmark"
+        self.prefix.save()
+
+        self.assertEqual(
+            "https://example.org/crossmark",
+            CrossRefConfiguration.get_data("10.1590")["crossmark_policy"],
         )
 
     def test_data_without_depositor_uses_own_fields(self):
