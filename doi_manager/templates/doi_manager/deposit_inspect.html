@@ -1,0 +1,98 @@
+{% extends "wagtailadmin/generic/base.html" %}
+{% load i18n wagtailadmin_tags %}
+
+{% block main_content %}
+    {% if action_urls %}
+        <p>
+            {% for label, url, icon in action_urls %}
+                <a href="{{ url }}" class="button button-small button-secondary">{% icon name=icon %}{{ label }}</a>
+            {% endfor %}
+        </p>
+    {% endif %}
+
+    <section class="w-mb-8">
+        <h2 class="w-h2">{% trans "Deposit" %}</h2>
+        <dl>
+            <dt>{% trans "Status" %}</dt><dd>{{ deposit.get_status_display }}</dd>
+            <dt>{% trans "Trigger" %}</dt><dd>{{ deposit.get_trigger_display }}</dd>
+            <dt>{% trans "DOI prefix" %}</dt><dd>{{ deposit.crossref_configuration|default:"-" }}</dd>
+            <dt>{% trans "DOI depositor" %}</dt><dd>{{ deposit.depositor|default:"-" }}</dd>
+            <dt>{% trans "Crossref account" %}</dt><dd>{{ deposit.crossref_account.login|default:"-" }}</dd>
+            <dt>{% trans "Deposited by" %}</dt><dd>{{ deposit.deposited_by|default:"-" }}</dd>
+            <dt>{% trans "Article" %}</dt>
+            <dd>
+                {% if deposit.article %}
+                    {{ deposit.article }} ({% trans "PID v2" %}: {{ deposit.article.pid_v2|default:"-" }}; {% trans "PID v3" %}: {{ deposit.article.pid_v3|default:"-" }})
+                {% else %}-{% endif %}
+            </dd>
+            <dt>{% trans "Created" %}</dt><dd>{{ deposit.created|date:"SHORT_DATETIME_FORMAT" }}</dd>
+            <dt>{% trans "Deposit date" %}</dt><dd>{{ deposit.deposit_date|date:"SHORT_DATETIME_FORMAT"|default:"-" }}</dd>
+            <dt>{% trans "Batch ID" %}</dt><dd>{{ deposit.batch_id|default:"-" }}</dd>
+            <dt>{% trans "Crossref submission ID" %}</dt><dd>{{ deposit.submission_id|default:"-" }}</dd>
+            <dt>{% trans "Result checks" %}</dt><dd>{{ deposit.n_checks }} {% if deposit.last_checked_at %}({{ deposit.last_checked_at|date:"SHORT_DATETIME_FORMAT" }}){% endif %}</dd>
+        </dl>
+    </section>
+
+    <section class="w-mb-8">
+        <h2 class="w-h2">{% trans "DOI" %}</h2>
+        {% if items %}
+            <table class="listing">
+                <thead>
+                    <tr>
+                        <th>{% trans "DOI" %}</th>
+                        <th>{% trans "Journal" %}</th>
+                        <th>{% trans "Publication year" %}</th>
+                        <th>{% trans "Status" %}</th>
+                        <th>{% trans "New registration" %}</th>
+                        <th>{% trans "Resolved citations" %}</th>
+                        <th>{% trans "Message" %}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in items %}
+                        <tr>
+                            <td>{{ item.doi }}</td>
+                            <td>{{ item.journal|default:"-" }}</td>
+                            <td>{{ item.publication_year|default:"-" }}</td>
+                            <td>{{ item.get_status_display }}</td>
+                            <td>{{ item.is_new_registration|yesno:_("yes,no,-") }}</td>
+                            <td>{{ item.resolved_citations|length }}</td>
+                            <td>{{ item.message|default:"" }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% else %}
+            <p>{% trans "No DOI." %}</p>
+        {% endif %}
+    </section>
+
+    <section class="w-mb-8">
+        <h2 class="w-h2">{% trans "Events" %}</h2>
+        {% include "doi_manager/panels/deposit_events.html" %}
+    </section>
+
+    <section class="w-mb-8">
+        <h2 class="w-h2">{% trans "Deposit XML" %}</h2>
+        {% if deposit_xml %}
+            <p><a href="{{ deposit.deposit_file.url }}" download>{% trans "Download" %}</a></p>
+            <pre style="white-space: pre-wrap; max-height: 40em; overflow: auto;">{{ deposit_xml }}</pre>
+        {% else %}
+            <p>{% trans "No deposit XML." %}</p>
+        {% endif %}
+    </section>
+
+    <section class="w-mb-8">
+        <h2 class="w-h2">{% trans "Crossref response" %}</h2>
+        {% if deposit.response %}
+            <pre style="white-space: pre-wrap; max-height: 20em; overflow: auto;">{{ deposit.response }}</pre>
+        {% else %}<p>-</p>{% endif %}
+    </section>
+
+    <section class="w-mb-8">
+        <h2 class="w-h2">{% trans "Crossref result" %}</h2>
+        {% if deposit.feedback %}
+            <pre style="white-space: pre-wrap; max-height: 40em; overflow: auto;">{{ deposit.feedback }}</pre>
+        {% else %}<p>-</p>{% endif %}
+    </section>
+{% endblock %}
