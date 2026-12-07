@@ -104,25 +104,37 @@ class DOIInvoiceForm(CoreAdminModelForm):
         return instance
 
 
+MODE_PENDING = "pending"
+MODE_REPROCESS = "reprocess"
+
+
 class DOIDepositRequestForm(forms.Form):
     """
     Disparo manual do depósito (como a página deposit_request do
-    doi_request): artigos por PID v2, PID v3 ou DOI, um por linha, em um
-    prefixo em que o usuário pode depositar
+    doi_request): lista de artigos por PID v2 (ou PID v3 ou DOI), para
+    depositar pela primeira vez ou reprocessar. Sem prefixo informado, o
+    prefixo de cada artigo vem do histórico de prefixos do periódico
     """
 
-    crossref_configuration = forms.ModelChoiceField(
-        label=_("DOI prefix"), queryset=None
-    )
     identifiers = forms.CharField(
         label=_("Articles"),
         widget=forms.Textarea(attrs={"rows": 10}),
-        help_text=_("PID v2, PID v3 or DOI, one per line"),
+        help_text=_("PID v2 (or PID v3 or DOI), one per line or separated by spaces or commas"),
     )
-    skip_deposited = forms.BooleanField(
-        label=_("Skip DOI already deposited with success"),
+    mode = forms.ChoiceField(
+        label=_("Mode"),
+        choices=[
+            (MODE_PENDING, _("Deposit only DOI not yet deposited with success")),
+            (MODE_REPROCESS, _("Reprocess: deposit again even if already deposited")),
+        ],
+        initial=MODE_PENDING,
+        widget=forms.RadioSelect,
+    )
+    crossref_configuration = forms.ModelChoiceField(
+        label=_("DOI prefix"),
+        queryset=None,
         required=False,
-        initial=True,
+        help_text=_("Optional: by default, the DOI prefix history of the journal of each article"),
     )
 
     max_identifiers = 1000
@@ -138,9 +150,8 @@ class DOIDepositRequestForm(forms.Form):
 
     def clean_identifiers(self):
         identifiers = []
-        for line in self.cleaned_data["identifiers"].splitlines():
-            value = line.strip()
-            if value and value not in identifiers:
+        for value in self.cleaned_data["identifiers"].replace(",", " ").split():
+            if value not in identifiers:
                 identifiers.append(value)
         if not identifiers:
             raise ValidationError(_("Inform at least one article"))
@@ -149,3 +160,7 @@ class DOIDepositRequestForm(forms.Form):
                 _("Inform at most %(n)s articles") % {"n": self.max_identifiers}
             )
         return identifiers
+
+    @property
+    def skip_deposited(self):
+        return self.cleaned_data.get("mode") != MODE_REPROCESS
