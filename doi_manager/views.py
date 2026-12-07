@@ -1,12 +1,12 @@
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
-from django.http import Http404
+from django.http import Http404, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
-from django.views.generic import FormView
+from django.views.generic import FormView, View
 from wagtail.admin.views.generic.base import WagtailAdminTemplateMixin
 from wagtail.admin.widgets.button import Button
 from wagtail.snippets.views.snippets import (
@@ -345,6 +345,22 @@ class DOIDepositIndexView(IndexView):
                 priority=10,
             )
         )
+        buttons.append(
+            Button(
+                _("DOI registration results"),
+                url=reverse("doi_manager_reports:results"),
+                icon_name="list-ul",
+                priority=20,
+            )
+        )
+        buttons.append(
+            Button(
+                _("DOI expenses"),
+                url=reverse("doi_manager_reports:expenses"),
+                icon_name="table",
+                priority=30,
+            )
+        )
         return buttons
 
     def get_list_more_buttons(self, instance):
@@ -382,3 +398,30 @@ class CrossRefConfigurationIndexView(IndexView):
             )
         )
         return buttons
+
+
+# ==============================================================================
+# RESULTADOS
+# ==============================================================================
+
+
+class DOIExportIdView(View):
+    """
+    Lista de DOIs e PIDs no formato ID do ISIS (export2id do doi_request),
+    com os filtros do relatório de resultados
+    """
+
+    def get(self, request):
+        # Evita importação circular
+        from doi_manager.reports import DOIReportView, export_id_lines, get_export_id_items
+
+        if not DOIReportView.permission_policy.user_has_any_permission(
+            request.user, DOIReportView.any_permission_required
+        ):
+            raise PermissionDenied
+        lines = export_id_lines(get_export_id_items(request))
+        response = StreamingHttpResponse(
+            (f"{line}\r\n" for line in lines), content_type="text/plain; charset=utf-8"
+        )
+        response["Content-Disposition"] = 'attachment; filename="doi.id"'
+        return response
