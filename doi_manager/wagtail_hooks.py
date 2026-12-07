@@ -10,9 +10,11 @@ from doi_manager.models import (
     CrossRefConfiguration,
     DOIDeposit,
     DOIDepositor,
+    DOIInvoice,
+    DOIRegistrationFee,
     JournalDOIPrefix,
 )
-from doi_manager.views import UserScopedViewSet
+from doi_manager.views import CommonControlFieldSnippetViewSet, UserScopedViewSet
 
 
 class DOIDepositorViewSet(UserScopedViewSet):
@@ -105,6 +107,49 @@ class DOIDepositViewSet(UserScopedViewSet):
     search_fields = ("batch_id", "submission_id", "items__doi")
 
 
+class DOIRegistrationFeeViewSet(CommonControlFieldSnippetViewSet):
+    model = DOIRegistrationFee
+    menu_label = _("DOI registration fees")
+    icon = "table"
+    menu_order = 600
+    list_display = (
+        "record_type",
+        "start_date",
+        "end_date",
+        "current_fee",
+        "backfile_fee",
+        "currency",
+        "current_years",
+    )
+    list_filter = ("record_type", "currency")
+
+
+class DOIInvoiceViewSet(UserScopedViewSet):
+    """
+    Faturas dos responsáveis pelo depósito do escopo do usuário; o rascunho
+    é recalculado ao salvar (ver DOIInvoiceForm)
+    """
+
+    model = DOIInvoice
+    journal_lookup = "depositor__prefixes__journal_periods__journal"
+    user_lookup = "depositor__crossref_accounts__users"
+    menu_label = _("DOI invoices")
+    icon = "doc-full"
+    menu_order = 700
+    inspect_view_enabled = True
+    list_display = (
+        "depositor",
+        "start_date",
+        "end_date",
+        "status",
+        "total",
+        "currency",
+        "calculated_at",
+    )
+    list_filter = ("status", "depositor")
+    list_export = list_display
+
+
 class DOIManagerViewSetGroup(SnippetViewSetGroup):
     menu_label = _("DOI")
     menu_icon = "link"
@@ -115,6 +160,8 @@ class DOIManagerViewSetGroup(SnippetViewSetGroup):
         JournalDOIPrefixViewSet,
         CrossrefAccountViewSet,
         DOIDepositViewSet,
+        DOIRegistrationFeeViewSet,
+        DOIInvoiceViewSet,
     )
 
 
