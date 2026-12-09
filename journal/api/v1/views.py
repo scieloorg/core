@@ -44,7 +44,7 @@ class JournalViewSet(GenericJournalViewSet):
             "issn_print",
             "issn_electronic",
             "issn",
-            "issn_scielo",
+            "issns",
             "title",
             "thematic_areas",
             "toc_item",
@@ -60,14 +60,14 @@ class JournalViewSet(GenericJournalViewSet):
         )
 
         params = {}
-        issn_filter = None
+        issns_filter = None
         if issn := query_params.get("issn"):
-            issn_filter = (
-                Q(official__issn_electronic=issn)
-                | Q(official__issn_print=issn)
+            params["scielojournal__issn_scielo"] = issn
+        if issns := query_params.get("issns"):
+            issns_filter = (
+                Q(official__issn_electronic=issns)
+                | Q(official__issn_print=issns)
             )
-        if issn_scielo := query_params.get("issn_scielo"):
-            params["scielojournal__issn_scielo"] = issn_scielo
         if issn_electronic := query_params.get("issn_electronic"):
            params["official__issn_electronic"] = issn_electronic
         if issn_print := query_params.get("issn_print"):
@@ -88,8 +88,8 @@ class JournalViewSet(GenericJournalViewSet):
             params.update(formated_date)
 
         query = super().get_queryset()
-        if issn_filter is not None:
-            query = query.filter(issn_filter)
+        if issns_filter is not None:
+            query = query.filter(issns_filter)
         if query_params.get("formats") == "articlemeta":
             return query.filter(
                 scielojournal__journal__isnull=False
