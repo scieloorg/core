@@ -393,6 +393,37 @@ class TestFromArticle(unittest.TestCase):
             _, kwargs = MockArticle.objects.filter.call_args
             self.assertEqual(kwargs["data_status__in"], ["pending", "invalid"])
 
+    def test_without_failed_attribute_list_does_not_filter_by_it(self):
+        builder = make_builder()
+        base_qs = FakeArticleBaseQuerySet()
+
+        with patch(f"{MODULE_PATH}.Article") as MockArticle:
+            MockArticle.objects.filter.return_value.distinct.return_value = base_qs
+
+            list(builder.from_article())
+
+            MockArticle.objects.filter.return_value.filter.assert_not_called()
+
+    def test_failed_attribute_list_selects_any_of_the_attributes(self):
+        builder = make_builder()
+        base_qs = FakeArticleBaseQuerySet([{"pp_xml_id": 7}])
+
+        with patch(f"{MODULE_PATH}.Article") as MockArticle:
+            filtered = MockArticle.objects.filter.return_value.filter
+            filtered.return_value.distinct.return_value = base_qs
+
+            result = list(
+                builder.from_article(failed_attribute_list=["keywords", "doi"])
+            )
+
+            filtered.assert_called_once_with(
+                Q(failed_attributes__contains=["keywords"])
+                | Q(failed_attributes__contains=["doi"])
+            )
+            _, kwargs = MockArticle.objects.filter.call_args
+            self.assertIs(kwargs["valid"], False)
+        self.assertEqual(result, [{"pp_xml_id": 7}])
+
     def test_valid_false_always_applied(self):
         builder = make_builder()
         base_qs = FakeArticleBaseQuerySet()
