@@ -84,7 +84,8 @@ PUBLIC_REPORTS = [
         "title": _("Data availability"),
         "description": _(
             "Articles by data availability status per year, with totals and "
-            "percentages. Filters: collection, journal and online publication year."
+            "percentages. Filters: collection, thematic area, journal and online "
+            "publication year."
         ),
     },
 ]
@@ -102,13 +103,14 @@ DATA_AVAILABILITY_CACHE_SECONDS = 60 * 60
 def data_availability_view(request):
     """
     Relatório público: Article.data_availability_status por ano,
-    com total e porcentagem, filtrável por coleção, periódico e
-    ano de publicação online.
+    com total e porcentagem, filtrável por coleção, área temática
+    (Journal.subject), periódico e ano de publicação online.
     """
     form = DataAvailabilityFilterForm(request.GET)
     filters = form.filters()
     queryset = data_availability.filter_articles(
         collection=filters["collection"],
+        subject=filters["subject"],
         journal=filters["journal"],
         year_from=filters["year_from"],
         year_to=filters["year_to"],
@@ -127,9 +129,12 @@ def data_availability_view(request):
             "form": form,
             "filters": filters,
             "report": report,
-            "journals": data_availability.journals_for(filters["collection"]),
+            "subjects": data_availability.subjects(),
+            "journals": data_availability.journals_for(
+                filters["collection"], filters["subject"]
+            ),
             "years": data_availability.pub_years_for(
-                filters["collection"], filters["journal"]
+                filters["collection"], filters["journal"], filters["subject"]
             ),
             "query_string": query.urlencode(),
         },
@@ -141,7 +146,9 @@ def data_availability_options_view(request):
     """Opções dos filtros dependentes (JSON): periódicos e anos disponíveis."""
     filters = DataAvailabilityFilterForm(request.GET).filters()
     return JsonResponse(
-        data_availability.filter_options(filters["collection"], filters["journal"])
+        data_availability.filter_options(
+            filters["collection"], filters["journal"], filters["subject"]
+        )
     )
 
 
