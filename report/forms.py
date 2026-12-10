@@ -3,7 +3,7 @@ from django.utils.translation import gettext_lazy as _
 
 from collection.models import Collection
 from journal.models import Journal
-from report.data_availability import GROUP_BY_ISSUE_YEAR, GROUP_BY_OPTIONS
+from report.data_availability import GROUP_BY_ISSUE_YEAR, GROUP_BY_OPTIONS, subjects
 from thematic_areas.models import ThematicArea
 
 
@@ -46,6 +46,12 @@ class DataAvailabilityFilterForm(forms.Form):
         label=_("Collection"),
         empty_label=_("All"),
     )
+    subject = forms.ModelChoiceField(
+        queryset=subjects(),
+        required=False,
+        label=_("Thematic Area"),
+        empty_label=_("All"),
+    )
     journal = forms.ModelChoiceField(
         queryset=Journal.objects.order_by("title"),
         required=False,
@@ -77,6 +83,7 @@ class DataAvailabilityFilterForm(forms.Form):
         data = getattr(self, "cleaned_data", {})
         return {
             "collection": data.get("collection"),
+            "subject": data.get("subject"),
             "journal": data.get("journal"),
             "year_from": data.get("year_from") or None,
             "year_to": data.get("year_to") or None,
