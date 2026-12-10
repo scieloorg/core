@@ -444,9 +444,12 @@ class ArticleIteratorBuilder:
     # ------------------------------------------------------------------
     # from_article
     # ------------------------------------------------------------------
-    def from_article(self, data_status_list=None):
+    def from_article(self, data_status_list=None, failed_attribute_list=None):
         """
         Itera Article pendentes ou com erro.
+
+        failed_attribute_list: somente artigos com erro na carga de algum
+        destes atributos (Article.failed_attributes, choices.LOAD_ATTRIBUTES).
         """
         filters = {}
         if data_status_list:
@@ -469,7 +472,13 @@ class ArticleIteratorBuilder:
             filters["updated__lte"] = self.until_date
 
         filters["valid"] = False
-        base_qs = Article.objects.filter(**filters).distinct()
+        base_qs = Article.objects.filter(**filters)
+        if failed_attribute_list:
+            failed = Q()
+            for attribute in failed_attribute_list:
+                failed |= Q(failed_attributes__contains=[attribute])
+            base_qs = base_qs.filter(failed)
+        base_qs = base_qs.distinct()
 
         # Artigos que já têm pp_xml: values() já entrega o dict pronto.
         yield from base_qs.filter(pp_xml__isnull=False).values("pp_xml_id").iterator()
