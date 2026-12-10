@@ -131,3 +131,56 @@ RELATED_ARTICLE_TYPE_CHOICES = [
     (RELATED_TYPE_PREPRINT, _('Manuscrito disponibilizado em acesso aberto em servidor de preprints')),
     (RELATED_TYPE_PUBLISHED_ARTICLE, _('Artigo publicado baseado no preprint')),
 ]
+
+
+# Atributos de Article preenchidos por article.sources.xmlsps.load_article.
+# Article.failed_attributes guarda os que tiveram erro na carga, para
+# filtrar e recarregar somente os artigos com problema em atributos
+# específicos.
+LOAD_ATTRIBUTE_ARTICLE = "article"
+LOAD_ATTRIBUTE_JOURNAL = "journal"
+LOAD_ATTRIBUTE_ISSUE = "issue"
+LOAD_ATTRIBUTE_PIDS = "pids"
+LOAD_ATTRIBUTE_PUB_DATE = "pub_date"
+LOAD_ATTRIBUTE_LICENSE = "license"
+LOAD_ATTRIBUTE_PAGES = "pages"
+LOAD_ATTRIBUTE_ARTICLE_TYPE = "article_type"
+LOAD_ATTRIBUTE_PEER_REVIEW_STATS = "peer_review_stats"
+LOAD_ATTRIBUTE_DATA_AVAILABILITY_STATUS = "data_availability_status"
+LOAD_ATTRIBUTE_LANGUAGES = "languages"
+LOAD_ATTRIBUTE_SECTIONS = "sections"
+LOAD_ATTRIBUTE_TITLES = "titles"
+LOAD_ATTRIBUTE_ABSTRACTS = "abstracts"
+LOAD_ATTRIBUTE_KEYWORDS = "keywords"
+LOAD_ATTRIBUTE_CONTRIB_PERSONS = "contrib_persons"
+LOAD_ATTRIBUTE_CONTRIB_COLLABS = "contrib_collabs"
+LOAD_ATTRIBUTE_FUNDINGS = "fundings"
+LOAD_ATTRIBUTE_DOI = "doi"
+LOAD_ATTRIBUTE_RELATED_ARTICLES = "related_articles"
+LOAD_ATTRIBUTE_COUNTS = "counts"
+LOAD_ATTRIBUTE_LEGACY_KEYS = "legacy_keys"
+
+LOAD_ATTRIBUTES = [
+    (LOAD_ATTRIBUTE_ARTICLE, _("Article record")),
+    (LOAD_ATTRIBUTE_JOURNAL, _("Journal")),
+    (LOAD_ATTRIBUTE_ISSUE, _("Issue")),
+    (LOAD_ATTRIBUTE_PIDS, _("PIDs (v2, v3, aop)")),
+    (LOAD_ATTRIBUTE_PUB_DATE, _("Publication date")),
+    (LOAD_ATTRIBUTE_LICENSE, _("License")),
+    (LOAD_ATTRIBUTE_PAGES, _("Pages and elocation-id")),
+    (LOAD_ATTRIBUTE_ARTICLE_TYPE, _("Article type")),
+    (LOAD_ATTRIBUTE_PEER_REVIEW_STATS, _("Peer review dates")),
+    (LOAD_ATTRIBUTE_DATA_AVAILABILITY_STATUS, _("Data availability")),
+    (LOAD_ATTRIBUTE_LANGUAGES, _("Languages")),
+    (LOAD_ATTRIBUTE_SECTIONS, _("Sections")),
+    (LOAD_ATTRIBUTE_TITLES, _("Titles")),
+    (LOAD_ATTRIBUTE_ABSTRACTS, _("Abstracts")),
+    (LOAD_ATTRIBUTE_KEYWORDS, _("Keywords")),
+    (LOAD_ATTRIBUTE_CONTRIB_PERSONS, _("Authors")),
+    (LOAD_ATTRIBUTE_CONTRIB_COLLABS, _("Collaborators (collab)")),
+    (LOAD_ATTRIBUTE_FUNDINGS, _("Fundings")),
+    (LOAD_ATTRIBUTE_DOI, _("DOI")),
+    (LOAD_ATTRIBUTE_RELATED_ARTICLES, _("Related articles")),
+    (LOAD_ATTRIBUTE_COUNTS, _("Counts (figures, tables, formulas)")),
+    (LOAD_ATTRIBUTE_LEGACY_KEYS, _("Legacy keys (AMArticle)")),
+]
