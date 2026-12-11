@@ -18,9 +18,11 @@ from core.models import (
     License,
     CharFieldLangMixin
 )
+from collection.choices import PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE
 from core.utils.date_utils import get_date_range
 from journal.models import Journal, JournalTableOfContents
 from location.models import City
+from .exceptions import IssueLegacyKeyConflictError
 from .utils.extract_digits import _get_digits
 from tracker.models import UnexpectedEvent
 
@@ -50,6 +52,7 @@ class AMIssue(BaseLegacyRecord):
     class Meta:
         verbose_name = _("Legacy issue")
         verbose_name_plural = _("Legacy issues")
+        unique_together = [("collection", "pid")]
         indexes = [
             models.Index(
                 fields=[
@@ -61,6 +64,8 @@ class AMIssue(BaseLegacyRecord):
     panels = [
         AutocompletePanel("collection"),
         FieldPanel("pid"),
+        FieldPanel("allow_import_from_am"),
+        FieldPanel("allow_export_to_am"),
         FieldPanel("status"),
         FieldPanel("processing_date"),
         FieldPanel("url"),
@@ -213,43 +218,111 @@ class Issue(CommonControlField, ClusterableModel):
             return f"{self.journal.title} {issue_folder} [{self.journal.collection_acrons}]"
         return f"{issue_folder}"
 
-    def create_legacy_keys(self, user=None, force_update=None):
-        if not force_update:
-            if self.legacy_issue.count() == self.journal.scielojournal_set.count():
-                return
+    def create_legacy_keys(self, user, platform_status_list=None):
+        """
+        Cria AMIssue (collection, pid) para Issue criado no core, que NÃO
+        existe no ArticleMeta.
 
+        Chamado na criação do Issue pelo formulário e, para coleções "new",
+        na criação das chaves legadas do Article (Issue criado pelo XML).
+        Nos demais fluxos (exportação), AMIssue deve ser apenas consultado
+        (get_legacy_keys).
+
+        Cria somente para as coleções com platform_status em
+        platform_status_list (default: PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE;
+        as demais recebem AMIssue pela importação do ArticleMeta) e em que o
+        Issue ainda não tem AMIssue. O AMIssue criado tem
+        allow_import_from_am=False (a importação do ArticleMeta não altera
+        seus dados) e allow_export_to_am=True.
+
+        Nunca altera AMIssue já existente: se (collection, pid) já está
+        registrado sem Issue, apenas o vincula a este Issue.
+
+        Raises:
+            IssueLegacyKeyConflictError: (collection, pid) já pertence a outro
+                Issue (as chaves sem conflito são criadas)
+        """
+        if not self.journal:
+            raise ValueError(f"{self} has no journal")
         if not self.issue_pid_suffix:
             self.issue_pid_suffix = self.generate_issue_pid_suffix()
             self.save()
 
-        for sj in self.journal.scielojournal_set.all():
-            pid = f"{sj.issn_scielo}{self.year}{self.issue_pid_suffix}"
-            am_issue = AMIssue.create_or_update(
-                pid, sj.collection, None, user, status="done", new_record=self
+        existing_collection_ids = set(
+            self.legacy_issue.values_list("collection_id", flat=True)
+        )
+        conflicts = []
+        for sj in self.journal.scielojournal_set.select_related("collection").filter(
+            collection__platform_status__in=(
+                platform_status_list or PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE
             )
+        ).exclude(
+            collection__in=existing_collection_ids
+        ).exclude(
+            collection__isnull=True
+        ).exclude(
+            issn_scielo__isnull=True
+        ):
+            collection = sj.collection
+            pid = self.build_issue_pid(journal_pid=sj.pid)
+            try:
+                am_issue = AMIssue.get(pid=pid, collection=collection)
+            except AMIssue.DoesNotExist:
+                AMIssue.create(
+                    pid,
+                    collection,
+                    user=user,
+                    new_record=self,
+                    allow_import_from_am=False,
+                    allow_export_to_am=True,
+                )
+                continue
 
-    def get_legacy_keys(self, collection_acron_list=None, is_active=None):
-        params = {}
-        if collection_acron_list:
-            params["collection__acron3__in"] = collection_acron_list
-        if is_active:
-            params["collection__is_active"] = bool(is_active)
-        data = {}
-        for item in self.legacy_issue.filter(**params):
-            data[item.collection.acron3] = item.legacy_keys
-        if not data:
-            UnexpectedEvent.create(
-                exception=ValueError("No legacy keys found for issue"),
-                detail={
-                    "operation": "Issue.get_legacy_keys",
-                    "issue": str(self),
-                    "collection_acron_list": collection_acron_list,
-                    "is_active": is_active,
-                    "params": params,
-                    "legacy_issue_count": self.legacy_issue.count(),
-                },
-            )
-        return list(data.values())
+            if am_issue.new_record_id is None:
+                self.add_am_issue(user, am_issue)
+            elif am_issue.new_record_id != self.id:
+                conflicts.append(
+                    {
+                        "collection": collection.acron3,
+                        "pid": pid,
+                        "issue_id": am_issue.new_record_id,
+                    }
+                )
+        if conflicts:
+            raise IssueLegacyKeyConflictError(self, conflicts)
+
+    def mark_legacy_keys_as_managed_in_core(self, user=None):
+        # Issue criado ou editado no core (formulário), nunca na importação
+        return AMIssue.mark_as_managed_in_core(self.legacy_issue.all(), user)
+
+    def build_issue_pid(self, journal_pid):
+        """
+        Build the PID for the issue: journal_pid + year + issue_pid_suffix.
+
+        Raises:
+            ValueError: If journal_pid, year or issue_pid_suffix is missing.
+        """
+        if not journal_pid:
+            raise ValueError("Issue.build_issue_pid requires: journal_pid")
+        if not self.year:
+            raise ValueError("Issue.build_issue_pid requires: year")
+        if not self.issue_pid_suffix:
+            raise ValueError("Issue.build_issue_pid requires: issue_pid_suffix")
+        return f"{journal_pid}{self.year}{self.issue_pid_suffix}"
+
+    def get_legacy_keys(self, collection_acron_list=None, is_active=None, allow_export_to_am=None):
+        """
+        Raises:
+            LegacyKeysNotFoundError, LegacyKeysExportNotAllowedError
+            (ver BaseLegacyRecord.select_legacy_keys)
+        """
+        return AMIssue.select_legacy_keys(
+            self,
+            self.legacy_issue,
+            collection_acron_list=collection_acron_list,
+            is_active=is_active,
+            allow_export_to_am=allow_export_to_am,
+        )
 
     def select_collections(self, collection_acron_list=None, is_activate=None):
         if not self.journal:
@@ -638,9 +711,6 @@ class Issue(CommonControlField, ClusterableModel):
             self.issue_folder = self.generate_issue_folder()
             
         super().save(*args, **kwargs)
-        
-        if self.journal:  # Só cria se tiver journal associado
-            self.create_legacy_keys(user=self.creator, force_update=True)
 
     def generate_issue_pid_suffix(self):
         return str(self.generate_order()).zfill(4)

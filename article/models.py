@@ -23,6 +23,10 @@ from wagtailautocomplete.edit_handlers import AutocompletePanel
 from packtools.sps.libs.requester import NonRetryableError
 
 from article import choices
+from article.exceptions import (
+    ArticlePidV2IssuePIDMismatchError,
+    ArticlePidV2JournalNotFoundError,
+)
 from article.utils.url_builder import ArticleURLBuilder
 from collection.models import Collection
 from core.forms import CoreAdminModelForm
@@ -41,6 +45,7 @@ from core.utils.utils import NonRetryableError, fetch_data
 from doi.models import DOI
 from doi_manager.models import CrossRefConfiguration
 from institution.models import Publisher, Sponsor
+from issue.exceptions import IssueLegacyPIDNotFoundError
 from issue.models import Issue, TableOfContents
 from journal.models import Journal, SciELOJournal
 from pid_provider import choices as pid_provider_choices
@@ -91,6 +96,8 @@ class AMArticle(BaseLegacyRecord):
         AutocompletePanel("collection"),
         FieldPanel("new_record"),
         FieldPanel("pid"),
+        FieldPanel("allow_import_from_am"),
+        FieldPanel("allow_export_to_am"),
         FieldPanel("status"),
         FieldPanel("processing_date"),
         FieldPanel("url"),
@@ -616,49 +623,112 @@ class Article(
         return bool(self.journal) and self.journal.is_indexed_at(db_acronym)
 
     def create_legacy_keys(self, user=None, force_update=False):
+        """
+        Cria AMArticle (collection, pid_v2) para as coleções do artigo, isto
+        é, as coleções do periódico cujo issn_scielo é o do pid_v2.
+
+        Exige o AMIssue (PID do fascículo) do Issue em cada uma dessas
+        coleções. Para coleções platform_status="new" (Issue não existe no
+        ArticleMeta), o AMIssue que falta é gerado (Issue.create_legacy_keys).
+        Valida todas as coleções antes de criar: em caso de erro nada é criado.
+
+        Raises:
+            ArticlePidV2JournalNotFoundError: issn do pid_v2 não corresponde a
+                nenhum SciELOJournal do periódico
+            IssueLegacyPIDNotFoundError: falta AMIssue em coleções do artigo
+            ArticlePidV2IssuePIDMismatchError: pid_v2 não é do fascículo
+        """
+        if not self.pid_v2:
+            # este valor deve vir pela importação do AM ou
+            # pelo upload (migração ou alimentação direta)
+            # via solicitação de pid para o pid provider
+            return
+        if not self.journal or not self.issue:
+            raise ValueError(f"{self} requires journal and issue to create legacy keys")
+
+        collections = [
+            sj.collection
+            for sj in self.journal.scielojournal_set.select_related("collection")
+            .filter(issn_scielo=self.pid_v2[1:10])
+            .exclude(collection__isnull=True)
+        ]
+        if not collections:
+            raise ArticlePidV2JournalNotFoundError(self)
+
         if not force_update:
-            if self.legacy_article.count() == self.journal.scielojournal_set.count():
+            done = set(
+                self.legacy_article.filter(
+                    pid=self.pid_v2, collection__in=collections
+                ).values_list("collection_id", flat=True)
+            )
+            if done == {c.id for c in collections}:
                 return
 
-        # garante que a issue tenha suas chaves legadas criadas
-        self.issue.create_legacy_keys(user, force_update)
+        am_issues = self._get_am_issues(user, collections)
 
-        for issue_key in self.issue.get_legacy_keys():
-            collection = issue_key["collection"]
-            issue_pid = issue_key["pid"]
-            if not self.pid_v2:
-                # este valor deve vir pela importação do AM ou
-                # pelo upload (migração ou alimentação direta)
-                # via solicitação de pid para o pid provider
-                continue
-            if self.pid_v2 and issue_pid in self.pid_v2:
-                am_article = AMArticle.create_or_update(
-                    self.pid_v2, collection, None, user, status="done"
+        missing = [c.acron3 for c in collections if c.id not in am_issues]
+        if missing:
+            raise IssueLegacyPIDNotFoundError(self.issue, missing)
+
+        issue_pid = self.pid_v2[1:18]
+        mismatches = [
+            {"collection": c.acron3, "issue_pid": am_issues[c.id].pid}
+            for c in collections
+            if am_issues[c.id].pid != issue_pid
+        ]
+        if mismatches:
+            raise ArticlePidV2IssuePIDMismatchError(self, mismatches)
+
+        for collection in collections:
+            am_issue = am_issues[collection.id]
+            try:
+                am_article = AMArticle.get(self.pid_v2, collection)
+            except AMArticle.DoesNotExist:
+                # AMArticle gerado no core herda as flags do fascículo
+                # (fascículo criado no core não existe no ArticleMeta e é
+                # exportado); flags de registro existente não são alteradas
+                am_article = AMArticle.create(
+                    self.pid_v2,
+                    collection,
+                    user=user,
+                    status="done",
+                    allow_import_from_am=am_issue.allow_import_from_am,
+                    allow_export_to_am=am_issue.allow_export_to_am,
                 )
-                self.legacy_article.add(am_article)
+            self.legacy_article.add(am_article)
 
-    def get_legacy_keys(self, collection_acron_list=None, is_active=None):
-        params = {}
-        if collection_acron_list:
-            params["collection__acron3__in"] = collection_acron_list
-        if is_active:
-            params["collection__is_active"] = bool(is_active)
-        data = {}
-        for item in self.legacy_article.filter(**params):
-            data[item.collection.acron3] = item.legacy_keys
-        if not data:
-            UnexpectedEvent.create(
-                exception=ValueError("No legacy keys found for article"),
-                detail={
-                    "operation": "Article.get_legacy_keys",
-                    "article": str(self),
-                    "collection_acron_list": collection_acron_list,
-                    "is_active": is_active,
-                    "params": params,
-                    "legacy_article_count": self.legacy_article.count(),
-                },
-            )
-        return list(data.values())
+    def _get_am_issues(self, user, collections):
+        """
+        Retorna {collection_id: AMIssue} do Issue nas coleções informadas,
+        gerando os que faltam nas coleções platform_status="new".
+        """
+        am_issues = {
+            item.collection_id: item
+            for item in self.issue.legacy_issue.filter(collection__in=collections)
+        }
+        if any(
+            c.platform_status == "new" and c.id not in am_issues for c in collections
+        ):
+            self.issue.create_legacy_keys(user, platform_status_list=("new",))
+            am_issues = {
+                item.collection_id: item
+                for item in self.issue.legacy_issue.filter(collection__in=collections)
+            }
+        return am_issues
+
+    def get_legacy_keys(self, collection_acron_list=None, is_active=None, allow_export_to_am=None):
+        """
+        Raises:
+            LegacyKeysNotFoundError, LegacyKeysExportNotAllowedError
+            (ver BaseLegacyRecord.select_legacy_keys)
+        """
+        return AMArticle.select_legacy_keys(
+            self,
+            self.legacy_article,
+            collection_acron_list=collection_acron_list,
+            is_active=is_active,
+            allow_export_to_am=allow_export_to_am,
+        )
 
     def select_collections(self, collection_acron_list=None, is_activate=None):
         if not self.journal:

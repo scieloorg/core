@@ -1,14 +1,19 @@
+import sys
+
+from django.contrib import messages
 from django.http import HttpResponseRedirect
 from django.utils.translation import gettext_lazy as _
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import (
     CreateView,
+    EditView,
     SnippetViewSet,
     SnippetViewSetGroup,
 )
 
 from config.menu import get_menu_order
 from issue.models import Issue, IssueExporter, AMIssue
+from tracker.models import UnexpectedEvent
 
 
 class AMIssueAdminViewSet(SnippetViewSet):
@@ -27,11 +32,15 @@ class AMIssueAdminViewSet(SnippetViewSet):
         "collection",
         "new_record",
         "status",
+        "allow_import_from_am",
+        "allow_export_to_am",
         "processing_date",
         "updated",
     )
     list_filter = (
         "status",
+        "allow_import_from_am",
+        "allow_export_to_am",
         "collection",
         "new_record__year",
     )
@@ -46,10 +55,48 @@ class AMIssueAdminViewSet(SnippetViewSet):
     # Deve ficar disponível somente para ADM
 
 
+def register_issue_legacy_keys(request, issue):
+    """
+    Issue criado ou editado no core (formulário): cria as chaves legadas
+    (AMIssue) que faltam e marca todos os seus AMIssue como mantidos no core
+    (importação do ArticleMeta bloqueada, exportação liberada).
+
+    Falhas são registradas em UnexpectedEvent e exibidas como aviso, sem
+    impedir a gravação do Issue.
+    """
+    try:
+        issue.create_legacy_keys(request.user)
+    except Exception as e:
+        exc_type, exc_value, exc_traceback = sys.exc_info()
+        UnexpectedEvent.create(
+            exception=e,
+            exc_traceback=exc_traceback,
+            detail={
+                "operation": "register_issue_legacy_keys",
+                "issue": str(issue),
+            },
+        )
+        messages.warning(
+            request,
+            _("Issue saved, but it could not be associated with its collections: %s") % e,
+        )
+    issue.mark_legacy_keys_as_managed_in_core(request.user)
+
+
 class IssueCreateView(CreateView):
     def form_valid(self, form):
         self.object = form.save_all(self.request.user)
+        register_issue_legacy_keys(self.request, self.object)
         return HttpResponseRedirect(self.get_success_url())
+
+
+class IssueEditView(EditView):
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        # salvar sem alteração não transfere o Issue para o core
+        if getattr(self, "has_content_changes", True):
+            register_issue_legacy_keys(self.request, self.object)
+        return response
 
 
 class IssueAdminSnippetViewSet(SnippetViewSet):
@@ -57,6 +104,7 @@ class IssueAdminSnippetViewSet(SnippetViewSet):
     inspect_view_enabled = True
     menu_label = _("Issues")
     add_view_class = IssueCreateView
+    edit_view_class = IssueEditView
     menu_icon = "folder-open-inverse"
     menu_order = 150
     add_to_settings_menu = False

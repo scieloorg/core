@@ -237,7 +237,12 @@ def load_article(user, pp_xml):
             xmltree=xmltree, article=article, user=user, errors=errors
         )
 
-        article.create_legacy_keys(user)
+        try:
+            article.create_legacy_keys(user)
+        except Exception as e:
+            # artigo gravado; falta de chaves legadas fica registrada como
+            # erro do artigo (não é marcado como completo)
+            add_error(errors, "create_legacy_keys", e)
         if not article.pid_v2:
             raise ValueError(f"Article has no PID v2: {article.pid_v3}")
 
@@ -520,7 +525,9 @@ def get_or_create_toc_sections(xmltree, user, errors, issue):
     data = []
     try:
         if not issue.table_of_contents.exists():
-            for am_issue in AMIssue.objects.filter(new_record=issue):
+            # AMIssue criados no core (Issue.create_legacy_keys) não aceitam
+            # dados do ArticleMeta; não há de onde extrair sections
+            for am_issue in AMIssue.objects.filter(new_record=issue).exclude(allow_import_from_am=False):
                 load_issue_sections(user, issue, am_issue=am_issue)
         toc_sections = ArticleTocSections(xmltree=xmltree).sections
         for item in toc_sections:
