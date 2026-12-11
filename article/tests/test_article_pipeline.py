@@ -149,7 +149,36 @@ class TestTaskHarvestArticles(unittest.TestCase):
 # =======================================================================
 # task_dispatch_articles
 # =======================================================================
+class TestTaskHarvestArticlesTimeout(unittest.TestCase):
+    def test_timeout_is_passed_to_pipeline(self):
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder, \
+             patch(f"{MODULE_PATH}.task_process_article_pipeline") as mock_pipeline:
+            mock_get_user.return_value = make_user()
+            MockBuilder.return_value.from_harvest.return_value = iter(
+                [{"xml_url": "http://a"}]
+            )
+
+            task_harvest_articles(collection_acron_list=["scl"], timeout=7)
+
+        self.assertEqual(mock_pipeline.delay.call_args.kwargs["timeout"], 7)
+
+
 class TestTaskDispatchArticles(unittest.TestCase):
+    def test_timeout_is_passed_to_pipeline(self):
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder, \
+             patch(f"{MODULE_PATH}.task_process_article_pipeline") as mock_pipeline:
+            mock_get_user.return_value = make_user()
+            builder = MockBuilder.return_value
+            builder.from_article_source.return_value = iter([{"article_source_id": 1}])
+            builder.from_pid_provider.return_value = iter([])
+            builder.from_article.return_value = iter([])
+
+            task_dispatch_articles(timeout=7)
+
+        self.assertEqual(mock_pipeline.delay.call_args.kwargs["timeout"], 7)
+
     def test_dispatches_across_all_three_sources(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
              patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder, \
@@ -320,6 +349,30 @@ class TestTaskProcessArticlePipeline(unittest.TestCase):
         self.assertEqual(kwargs["pid"], "S123")
         self.assertEqual(kwargs["collection"], "collection-obj")
         MockCollection.get.assert_called_once_with("scl")
+
+    def test_timeout_is_passed_to_article_source_and_availability(self):
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleSource") as MockArticleSource, \
+             patch(f"{MODULE_PATH}.Collection"), \
+             patch(f"{MODULE_PATH}.PidProviderXML") as MockPidProviderXML, \
+             patch(f"{MODULE_PATH}.load_article") as mock_load_article:
+            mock_get_user.return_value = make_user()
+            article_source = MagicMock()
+            article_source.get_pid_provider_xml_id.return_value = 55
+            MockArticleSource.create_or_update.return_value = article_source
+            MockPidProviderXML.objects.select_related.return_value.get.return_value = MagicMock()
+            article = MagicMock(is_classic_public=True, valid=True, collections=[])
+            mock_load_article.return_value = article
+
+            task_process_article_pipeline(
+                xml_url="http://x/y.xml",
+                collection_acron="scl",
+                pid="S123",
+                timeout=7,
+            )
+
+        self.assertEqual(MockArticleSource.create_or_update.call_args.kwargs["timeout"], 7)
+        self.assertEqual(article.check_availability.call_args.kwargs["timeout"], 7)
 
     def test_flow_with_pp_xml_id_direct_skips_article_source(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
