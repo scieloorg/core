@@ -746,6 +746,7 @@ def task_harvest_articles(
             "force_update": force_update,
             "export_to_articlemeta": export_to_articlemeta,
             "auto_solve_pid_conflict": auto_solve_pid_conflict,
+            "timeout": timeout,
         }
 
         builder = ArticleIteratorBuilder(
@@ -800,6 +801,8 @@ def task_dispatch_articles(
     data_status_list=None,
     # --- ativa article_source ---
     article_source_status_list=None,
+    # --- timeout (segundos) para baixar XML e verificar disponibilidade ---
+    timeout=None,
 ):
     item = ""
     params = {
@@ -815,6 +818,7 @@ def task_dispatch_articles(
         "proc_status_list": proc_status_list,
         "data_status_list": data_status_list,
         "article_source_status_list": article_source_status_list,
+        "timeout": timeout,
     }
 
     try:
@@ -828,6 +832,7 @@ def task_dispatch_articles(
             "force_update": force_update,
             "export_to_articlemeta": export_to_articlemeta,
             "auto_solve_pid_conflict": auto_solve_pid_conflict,
+            "timeout": timeout,
         }
 
         builder = ArticleIteratorBuilder(
@@ -891,6 +896,7 @@ def task_process_article_pipeline(
     username=None,
     is_public=None,
     document=None,
+    timeout=None,
 ):
     try:
         unexpected_event_item = xml_url
@@ -914,6 +920,7 @@ def task_process_article_pipeline(
                 auto_solve_pid_conflict=auto_solve_pid_conflict,
                 is_public=is_public,
                 detail=document,
+                timeout=timeout,
             )
 
         if article_source:
@@ -936,7 +943,9 @@ def task_process_article_pipeline(
 
         pp_xml.collections.set(article.collections)
 
-        article.check_availability(user, force_update=export_to_articlemeta or force_update)
+        article.check_availability(
+            user, force_update=export_to_articlemeta or force_update, timeout=timeout
+        )
 
         if export_to_articlemeta:
             if not article.is_classic_public or not article.valid:
