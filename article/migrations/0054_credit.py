@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('article', '0052_alter_articlesource_source_date'),
+        ('article', '0053_amarticle_allow_export_to_am_and_more'),
     ]
 
     operations = [
