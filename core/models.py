@@ -13,14 +13,13 @@ from django.utils.translation import gettext_lazy as _
 from wagtail.admin.panels import FieldPanel, ObjectList, TabbedInterface
 from wagtail.fields import RichTextField
 from wagtail.models import ClusterableModel
-from wagtail.search import index
-from wagtail.snippets.models import register_snippet
 from wagtailautocomplete.edit_handlers import AutocompletePanel
 
 from core import choices
 from core.exceptions import LegacyKeysExportNotAllowedError, LegacyKeysNotFoundError
 from core.forms import CoreAdminModelForm
 from core.utils.utils import language_iso
+from core.widgets import ReadOnlyPrettyJSONWidget
 
 User = get_user_model()
 
@@ -1281,14 +1280,14 @@ class BaseLegacyRecord(CommonControlField):
     base_form_class = CoreAdminModelForm
 
     panels = [
-        AutocompletePanel("collection"),
-        FieldPanel("pid"),
+        AutocompletePanel("collection", read_only=True),
+        FieldPanel("pid", read_only=True),
         FieldPanel("allow_import_from_am"),
         FieldPanel("allow_export_to_am"),
         FieldPanel("status"),
         FieldPanel("processing_date"),
         FieldPanel("url"),
-        FieldPanel("data", read_only=True),
+        FieldPanel("data", widget=ReadOnlyPrettyJSONWidget()),
     ]
     autocomplete_search_field = "pid"
 

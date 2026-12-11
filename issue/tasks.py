@@ -2,6 +2,7 @@ import logging
 import sys
 
 from django.contrib.auth import get_user_model
+from django.db.models import Count, F, Q
 
 from config import celery_app
 from core.utils.utils import _get_user
@@ -9,7 +10,7 @@ from collection.models import Collection
 from issue import controller
 from issue.articlemeta.loader import harvest_issue_identifiers, harvest_and_load_issue
 from issue.articlemeta.loader import create_issue_from_am_issue, load_issue_sections, load_issue_titles, load_bibliographic_strips, get_issue_data_from_am_issue
-from issue.models import AMIssue
+from issue.models import AMIssue, Issue
 from tracker.models import UnexpectedEvent
 
 
@@ -585,3 +586,94 @@ def task_update_issues_from_amissue(
         
         # Re-raise para que o Celery possa tratar a exceção adequadamente
         raise
+
+@celery_app.task(bind=True, name="task_complete_issue_legacy_keys")
+def task_complete_issue_legacy_keys(
+    self,
+    user_id=None,
+    username=None,
+    collection_acron_list=None,
+    year=None,
+):
+    """
+    Percorre os Issue sem AMIssue em alguma das coleções do periódico e
+    completa as chaves legadas (ver Issue.complete_legacy_keys):
+
+    - vincula o AMIssue existente (sem Issue) da coleção
+    - se não existe AMIssue e a coleção tem platform_status="new", cria o
+      AMIssue (allow_import_from_am=False, allow_export_to_am=True)
+
+    Args:
+        collection_acron_list: restringe às coleções informadas (opcional)
+        year: restringe aos Issue do ano informado (opcional)
+
+    Returns:
+        dict: totais de processed, linked, created, not_found, conflicts e
+        errors
+    """
+    user = _get_user(request=self.request, user_id=user_id, username=username)
+
+    sj_filter = Q(journal__scielojournal__collection__isnull=False)
+    legacy_filter = Q()
+    if collection_acron_list:
+        sj_filter &= Q(journal__scielojournal__collection__acron3__in=collection_acron_list)
+        legacy_filter = Q(legacy_issue__collection__acron3__in=collection_acron_list)
+
+    issues = Issue.objects.filter(journal__isnull=False)
+    if year:
+        issues = issues.filter(year=year)
+    # Issue com menos AMIssue (por coleção) do que coleções do periódico
+    issues = (
+        issues.annotate(
+            n_collections=Count(
+                "journal__scielojournal__collection", filter=sj_filter, distinct=True
+            ),
+            n_legacy_collections=Count(
+                "legacy_issue__collection", filter=legacy_filter, distinct=True
+            ),
+        )
+        .filter(n_collections__gt=F("n_legacy_collections"))
+        .select_related("journal")
+        .order_by("id")
+    )
+
+    stats = {
+        "processed": 0,
+        "linked": 0,
+        "created": 0,
+        "not_found": 0,
+        "conflicts": 0,
+        "errors": 0,
+    }
+    for issue in issues.iterator():
+        stats["processed"] += 1
+        try:
+            result = issue.complete_legacy_keys(
+                user, collection_acron_list=collection_acron_list
+            )
+            for key in ("linked", "created", "not_found", "conflicts"):
+                stats[key] += len(result[key])
+            if result["conflicts"]:
+                UnexpectedEvent.create(
+                    exception=ValueError(f"{issue} legacy key conflicts"),
+                    item=f"issue:{issue.id}",
+                    action="issue.tasks.task_complete_issue_legacy_keys",
+                    detail={
+                        "issue_id": issue.id,
+                        "issue": str(issue),
+                        "conflicts": result["conflicts"],
+                    },
+                )
+        except Exception as e:
+            stats["errors"] += 1
+            exc_type, exc_value, exc_traceback = sys.exc_info()
+            UnexpectedEvent.create(
+                exception=e,
+                exc_traceback=exc_traceback,
+                item=f"issue:{issue.id}",
+                action="issue.tasks.task_complete_issue_legacy_keys",
+                detail={"issue_id": issue.id, "issue": str(issue)},
+            )
+
+    logger.info(f"task_complete_issue_legacy_keys: {stats}")
+    return stats
