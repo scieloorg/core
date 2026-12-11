@@ -852,7 +852,7 @@ class Article(
             params["collection__acron3__in"] = collection_acron_list
         return self.article_availability.filter(available=True, **params)
 
-    def check_availability(self, user, force_update=False):
+    def check_availability(self, user, force_update=False, timeout=None):
         try:
             if not self.is_pp_xml_valid():
                 return False
@@ -874,6 +874,7 @@ class Article(
                     url=item["url"],
                     fmt=item["format"],
                     lang=item.get("lang"),
+                    timeout=timeout,
                 )
             if urls:
                 self.article_availability.filter(url__in=urls).delete()
@@ -1933,7 +1934,7 @@ class ArticleSource(CommonControlField):
     @classmethod
     def create_or_update(
         cls, user, url=None, source_date=None, collection=None, pid=None, force_update=None, auto_solve_pid_conflict=False,
-        is_public=None, detail=None,
+        is_public=None, detail=None, timeout=None,
     ):
         try:
             obj = cls.get(url=url)
@@ -1954,7 +1955,9 @@ class ArticleSource(CommonControlField):
                 detail=detail,
             )
             changed = True
-        add_pid_provider_changed = obj.add_pid_provider(user, force_update, auto_solve_pid_conflict)
+        add_pid_provider_changed = obj.add_pid_provider(
+            user, force_update, auto_solve_pid_conflict, timeout=timeout
+        )
         if changed or add_pid_provider_changed:
             obj.updated_by = user
             obj.save()
@@ -2019,12 +2022,14 @@ class ArticleSource(CommonControlField):
         except Exception:
             pass
 
-    def request_xml(self):
+    def request_xml(self, timeout=None):
         if not self.url:
             raise ValueError("URL is required")
 
+        # sem timeout informado, vale o padrão do packtools
+        kwargs = {"timeout": timeout} if timeout else {}
         try:
-            xml_with_pre = list(XMLWithPre.create(uri=self.url))[0]
+            xml_with_pre = list(XMLWithPre.create(uri=self.url, **kwargs))[0]
             self.save_file(
                 f"{xml_with_pre.sps_pkg_name}.xml", xml_with_pre.tostring(pretty_print=True)
             )
@@ -2104,7 +2109,9 @@ class ArticleSource(CommonControlField):
             status__in=[cls.StatusChoices.PENDING, cls.StatusChoices.REPROCESS]
         )
 
-    def add_pid_provider(self, user, force_update=False, auto_solve_pid_conflict=False):
+    def add_pid_provider(
+        self, user, force_update=False, auto_solve_pid_conflict=False, timeout=None
+    ):
         """
         Executa o pipeline de obtenção de XML e registro de PID para este
         ArticleSource. Evita refazer etapas já concluídas, a menos que
@@ -2128,7 +2135,7 @@ class ArticleSource(CommonControlField):
 
                 if force_update or not self.file or not os.path.isfile(self.file.path):
                     # faz download do xml
-                    self.request_xml()
+                    self.request_xml(timeout=timeout)
                     changed = True
 
                 if force_update or not self.pid_provider_xml:
