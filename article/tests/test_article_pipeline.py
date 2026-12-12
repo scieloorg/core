@@ -31,6 +31,10 @@ def make_user(user_id=1, username="roberta"):
     return MagicMock(id=user_id, username=username)
 
 
+def make_collection(acron3="scl", collection_id=10):
+    return MagicMock(acron3=acron3, id=collection_id)
+
+
 # =======================================================================
 # task_harvest_articles
 # =======================================================================
@@ -296,7 +300,10 @@ class TestTaskProcessArticlePipeline(unittest.TestCase):
         MockPidProviderXML.objects.select_related.return_value.get.return_value = pp_xml
 
         article = MagicMock(
-            is_classic_public=True, valid=True, pid_v3="pid-v3", collections=["c1"]
+            is_classic_public=True,
+            valid=True,
+            pid_v3="pid-v3",
+            collections=[make_collection("scl", 10)],
         )
         mock_load_article.return_value = article
         return article_source, pp_xml, article
@@ -361,7 +368,9 @@ class TestTaskProcessArticlePipeline(unittest.TestCase):
             article_source.get_pid_provider_xml_id.return_value = 55
             MockArticleSource.create_or_update.return_value = article_source
             MockPidProviderXML.objects.select_related.return_value.get.return_value = MagicMock()
-            article = MagicMock(is_classic_public=True, valid=True, collections=[])
+            article = MagicMock(
+                is_classic_public=True, valid=True, collections=[make_collection()]
+            )
             mock_load_article.return_value = article
 
             task_process_article_pipeline(
@@ -489,6 +498,148 @@ class TestTaskProcessArticlePipeline(unittest.TestCase):
 
         _, kwargs = article.check_availability.call_args
         self.assertFalse(kwargs["force_update"])
+
+    def test_harvested_opac_document_skips_its_collection(self):
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleSource") as MockArticleSource, \
+             patch(f"{MODULE_PATH}.Collection"), \
+             patch(f"{MODULE_PATH}.PidProviderXML") as MockPidProviderXML, \
+             patch(f"{MODULE_PATH}.load_article") as mock_load_article:
+            mock_get_user.return_value = make_user()
+            MockArticleSource.SOURCE_TYPE_OPAC = "opac"
+            article_source = MagicMock(collection_id=10)
+            article_source.get_pid_provider_xml_id.return_value = 55
+            MockArticleSource.create_or_update.return_value = article_source
+            MockPidProviderXML.objects.select_related.return_value.get.return_value = MagicMock()
+            article = MagicMock(
+                is_classic_public=True, valid=True, collections=[make_collection()]
+            )
+            mock_load_article.return_value = article
+
+            task_process_article_pipeline(
+                xml_url="http://x/y.xml",
+                collection_acron="scl",
+                pid="S123",
+                is_public=True,
+                document={"source_type": "opac", "is_public": True},
+            )
+
+        _, kwargs = article.check_availability.call_args
+        self.assertEqual({10}, kwargs["published_collection_ids"])
+
+    def test_reprocessing_article_source_checks_all_urls(self):
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleSource") as MockArticleSource, \
+             patch(f"{MODULE_PATH}.PidProviderXML") as MockPidProviderXML, \
+             patch(f"{MODULE_PATH}.load_article") as mock_load_article, \
+             patch(f"{MODULE_PATH}.task_export_article_to_articlemeta"):
+            mock_get_user.return_value = make_user()
+            MockArticleSource.SOURCE_TYPE_OPAC = "opac"
+            article_source, pp_xml, article = self._mock_common(
+                MockArticleSource, MockPidProviderXML, mock_load_article
+            )
+
+            task_process_article_pipeline(article_source_id=1)
+
+        _, kwargs = article.check_availability.call_args
+        self.assertEqual(set(), kwargs["published_collection_ids"])
+
+    def _run_multi_collection(self, article, **kwargs):
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleSource") as MockArticleSource, \
+             patch(f"{MODULE_PATH}.PidProviderXML") as MockPidProviderXML, \
+             patch(f"{MODULE_PATH}.load_article") as mock_load_article, \
+             patch(f"{MODULE_PATH}.UnexpectedEvent") as MockEvent, \
+             patch(f"{MODULE_PATH}.task_export_article_to_articlemeta") as mock_export:
+            user = make_user()
+            mock_get_user.return_value = user
+            self._mock_common(MockArticleSource, MockPidProviderXML, mock_load_article)
+            mock_load_article.return_value = article
+            task_process_article_pipeline(article_source_id=1, **kwargs)
+        return user, mock_export, MockEvent
+
+    def _multi_collection_article(self):
+        scl = make_collection("scl", 10)
+        spa = make_collection("spa", 20)
+        article = MagicMock(
+            is_classic_public=True, valid=True, pid_v3="pid-v3", collections=[scl, spa]
+        )
+        return article, scl, spa
+
+    def test_check_availability_called_once_per_collection(self):
+        article, scl, spa = self._multi_collection_article()
+
+        self._run_multi_collection(article)
+
+        collections = [
+            c.kwargs["collection"] for c in article.check_availability.call_args_list
+        ]
+        self.assertEqual([scl, spa], collections)
+
+    def test_export_dispatched_once_per_collection(self):
+        article, scl, spa = self._multi_collection_article()
+
+        user, mock_export, _ = self._run_multi_collection(
+            article, export_to_articlemeta=True
+        )
+
+        self.assertEqual(
+            mock_export.delay.call_args_list,
+            [
+                call(
+                    pid_v3="pid-v3",
+                    collection_acron_list=[acron3],
+                    force_update=None,
+                    user_id=user.id,
+                    username=user.username,
+                )
+                for acron3 in ("scl", "spa")
+            ],
+        )
+
+    def test_export_skipped_for_collection_where_classic_not_available(self):
+        article, scl, spa = self._multi_collection_article()
+        article.classic_available.side_effect = lambda acrons: MagicMock(
+            exists=MagicMock(return_value=acrons == ["spa"])
+        )
+
+        _, mock_export, _ = self._run_multi_collection(
+            article, export_to_articlemeta=True
+        )
+
+        mock_export.delay.assert_called_once()
+        self.assertEqual(
+            ["spa"], mock_export.delay.call_args.kwargs["collection_acron_list"]
+        )
+
+    def test_collection_acron_list_restricts_collections(self):
+        article, scl, spa = self._multi_collection_article()
+
+        _, mock_export, _ = self._run_multi_collection(
+            article, export_to_articlemeta=True, collection_acron_list=["spa"]
+        )
+
+        article.check_availability.assert_called_once()
+        self.assertEqual(spa, article.check_availability.call_args.kwargs["collection"])
+        mock_export.delay.assert_called_once()
+
+    def test_failure_in_one_collection_does_not_stop_others(self):
+        article, scl, spa = self._multi_collection_article()
+        article.check_availability.side_effect = [RuntimeError("boom"), True]
+
+        _, mock_export, MockEvent = self._run_multi_collection(
+            article, export_to_articlemeta=True
+        )
+
+        MockEvent.create.assert_called_once()
+        self.assertEqual(
+            "article.tasks._process_article_in_collection",
+            MockEvent.create.call_args.kwargs["action"],
+        )
+        mock_export.delay.assert_called_once()
+        self.assertEqual(
+            ["spa"], mock_export.delay.call_args.kwargs["collection_acron_list"]
+        )
 
     def test_generic_exception_is_logged_and_reraised(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
