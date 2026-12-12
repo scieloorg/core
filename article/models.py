@@ -938,9 +938,15 @@ class Article(
         """
         Indica se os registros de disponibilidade (da coleção, se informada)
         precisam ser reconsultados:
-          - o XML mudou (nova XMLVersion) depois da verificação mais antiga; ou
+          - o PidProviderXML foi atualizado depois da verificação mais antiga
+            (XML novo/alterado ou dados de registro alterados; XML idêntico não
+            regrava o PidProviderXML, ver PidProviderXML.is_updated); ou
           - a verificação mais antiga tem mais de ARTICLE_AVAILABILITY_TTL_DAYS.
         Sem registros, está desatualizado.
+
+        No pipeline, load_article grava o PidProviderXML (mark_as_done) antes
+        de check_availability, portanto a verificação feita em seguida fica
+        mais recente que PidProviderXML.updated.
         """
         records = self.article_availability.all()
         if collection:
@@ -953,8 +959,8 @@ class Article(
         if oldest_check < timezone.now() - timedelta(days=ttl_days):
             return True
 
-        xml_version = self.pp_xml and self.pp_xml.current_version
-        if xml_version and xml_version.created and xml_version.created > oldest_check:
+        pp_xml_updated = self.pp_xml and self.pp_xml.updated
+        if pp_xml_updated and pp_xml_updated > oldest_check:
             return True
         return False
 
