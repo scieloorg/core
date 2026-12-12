@@ -463,7 +463,23 @@ class TestTaskProcessArticlePipeline(unittest.TestCase):
 
         mock_export.delay.assert_not_called()
 
-    def test_check_availability_force_update_true_when_export_flag_set(self):
+    def test_check_availability_force_update_true_when_force_update_set(self):
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleSource") as MockArticleSource, \
+             patch(f"{MODULE_PATH}.PidProviderXML") as MockPidProviderXML, \
+             patch(f"{MODULE_PATH}.load_article") as mock_load_article, \
+             patch(f"{MODULE_PATH}.task_export_article_to_articlemeta"):
+            mock_get_user.return_value = make_user()
+            article_source, pp_xml, article = self._mock_common(
+                MockArticleSource, MockPidProviderXML, mock_load_article
+            )
+
+            task_process_article_pipeline(article_source_id=1, force_update=True)
+
+        _, kwargs = article.check_availability.call_args
+        self.assertTrue(kwargs["force_update"])
+
+    def test_export_flag_does_not_force_availability_check(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
              patch(f"{MODULE_PATH}.ArticleSource") as MockArticleSource, \
              patch(f"{MODULE_PATH}.PidProviderXML") as MockPidProviderXML, \
@@ -478,8 +494,10 @@ class TestTaskProcessArticlePipeline(unittest.TestCase):
                 article_source_id=1, export_to_articlemeta=True, force_update=False
             )
 
+        # export_to_articlemeta não força: check_availability decide pela
+        # atualidade dos registros (Article.is_availability_outdated)
         _, kwargs = article.check_availability.call_args
-        self.assertTrue(kwargs["force_update"])
+        self.assertFalse(kwargs["force_update"])
 
     def test_check_availability_force_update_false_when_no_flags(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
