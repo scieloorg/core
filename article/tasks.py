@@ -7,6 +7,7 @@ from django.utils.translation import gettext_lazy as _
 from article import controller
 from article.controller import ArticleIteratorBuilder
 from article.models import Article, ArticleFormat, ArticleSource, AMArticle
+from article.report import unavailable_items
 from article.sources.preprint import harvest_preprints
 from article.sources.xmlsps import load_article
 from collection.models import Collection
@@ -710,6 +711,65 @@ def task_check_article_availability(
 
 
 @celery_app.task(bind=True)
+def task_recheck_article_availability(
+    self,
+    username=None,
+    user_id=None,
+    days=30,
+    collection_acron_list=None,
+    journal_acron_list=None,
+    from_pub_year=None,
+    until_pub_year=None,
+    pub_year_list=None,
+    limit=None,
+    timeout=None,
+):
+    """
+    Verifica novamente a disponibilidade dos artigos cuja verificação (por
+    coleção) foi feita há mais de ``days`` dias e gera um relatório (CSV em
+    ReportCSV) das URLs indisponíveis dos itens verificados.
+
+    Args:
+        days: idade mínima, em dias, da verificação a refazer
+        collection_acron_list / journal_acron_list: filtros opcionais
+        from_pub_year / until_pub_year: intervalo (inclusivo) do ano de
+            publicação do artigo (Article.pub_date_year)
+        pub_year_list: alternativa ao intervalo, anos específicos
+            (ex.: [2001, 2010, 2025])
+        limit: máximo de pares (artigo, coleção) por execução, dos mais
+            antigos para os mais recentes
+        timeout: timeout (segundos) da consulta de cada URL
+
+    Returns:
+        dict com totais (pares verificados, itens indisponíveis) e id do
+        ReportCSV (None se não houve itens verificados)
+    """
+    params = {
+        "days": days,
+        "collection_acron_list": collection_acron_list,
+        "journal_acron_list": journal_acron_list,
+        "from_pub_year": from_pub_year,
+        "until_pub_year": until_pub_year,
+        "pub_year_list": pub_year_list,
+        "limit": limit,
+        "timeout": timeout,
+    }
+    try:
+        user = _get_user(self.request, username=username, user_id=user_id)
+        return unavailable_items.generate_report(user, **params)
+    except Exception as e:
+        exc_type, exc_value, exc_traceback = sys.exc_info()
+        UnexpectedEvent.create(
+            action="article.tasks.task_recheck_article_availability",
+            item=str(days),
+            exception=e,
+            exc_traceback=exc_traceback,
+            detail=params,
+        )
+        raise
+
+
+@celery_app.task(bind=True)
 def task_harvest_articles(
     self,
     username=None,
@@ -931,7 +991,7 @@ def _process_article_in_collection(
     """
     try:
         # sem force_update, reconsulta só se os registros da coleção estiverem
-        # desatualizados (XML mudou ou TTL expirou); ver
+        # desatualizados (PidProviderXML atualizado após a verificação); ver
         # Article.is_availability_outdated
         article.check_availability(
             user,
