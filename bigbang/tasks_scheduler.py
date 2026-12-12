@@ -182,6 +182,7 @@ def schedule_task_dispatch_articles(username, enabled=False):
             article_source_status_list=None,
             proc_status_list=None,
             data_status_list=None,
+            timeout=None,
         ),
         description=_(
             "Dispatch pending articles: article_source -> pid_provider -> "
