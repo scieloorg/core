@@ -33,6 +33,7 @@ from article.models import (
     ArticleFunding,
     ContribCollab,
     ContribPerson,
+    Credit,
     DataAvailabilityStatement,
     DocumentAbstract,
     DocumentTitle,
@@ -655,6 +656,35 @@ def create_or_update_abstract(xmltree, user, article, item, errors):
     return data
 
 
+def credit_role(role):
+    """Return the CRediT URL when packtools role content-type is a known role."""
+    content_type = role.get("content-type")
+    if not content_type:
+        return None
+    if content_type.startswith("http://"):
+        content_type = "https://" + content_type[len("http://") :]
+    if not content_type.endswith("/"):
+        content_type += "/"
+    if content_type in Credit.Role.values:
+        return content_type
+    return None
+
+
+def create_credits(contrib_person, contrib_roles):
+    """Persist Credit rows from packtools contrib_role items."""
+    credits = []
+    for item in contrib_roles or ():
+        value = credit_role(item)
+        if value is None:
+            continue
+        credit, _created = Credit.objects.get_or_create(
+            contrib_person=contrib_person,
+            role=value,
+        )
+        credits.append(credit)
+    return credits
+
+
 def create_or_update_contrib_persons(xmltree, article, user, item, errors):
     """
     Extrai e cria contribuidores (ContribPerson) a partir do XML.
@@ -672,11 +702,6 @@ def create_or_update_contrib_persons(xmltree, article, user, item, errors):
     Returns:
         list: Lista de objetos ContribPerson criados
     """
-    article_lang = None
-    try:
-        article_lang = ArticleAndSubArticles(xmltree=xmltree).main_lang
-    except Exception as e:
-        add_error(errors, "create_or_update_contrib_persons.get_main_lang", e)
 
     data = []
     try:
@@ -717,6 +742,7 @@ def create_or_update_contrib_persons(xmltree, article, user, item, errors):
                         email=author.get("email"),
                         affiliation=None,
                     )
+                    create_credits(obj, author.get("contrib_role"))
                     data.append(obj)
                 else:
                     # When an author has multiple affiliations in XML, we create one
@@ -751,6 +777,7 @@ def create_or_update_contrib_persons(xmltree, article, user, item, errors):
                             email=email,
                             affiliation=affiliation,
                         )
+                        create_credits(obj, author.get("contrib_role"))
                         data.append(obj)
             except Exception as e:
                 add_error(

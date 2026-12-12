@@ -85,6 +85,19 @@ class ContribPersonSerializer(serializers.ModelSerializer):
         ]
 
 
+class CreditSerializer(serializers.ModelSerializer):
+    role_label = serializers.CharField(source="get_role_display", read_only=True)
+    contrib_person = ContribPersonSerializer(read_only=True)
+
+    class Meta:
+        model = models.Credit
+        fields = [
+            "role",
+            "role_label",
+            "contrib_person",
+        ]
+
+
 class ArticleSerializer(serializers.ModelSerializer):
     journal = JournalSerializer(many=False, read_only=True)
     publisher = SponsorSerializer(many=True, read_only=True)
