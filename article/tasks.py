@@ -930,9 +930,12 @@ def _process_article_in_collection(
     Falha numa coleção é registrada e não interrompe as demais.
     """
     try:
+        # sem force_update, reconsulta só se os registros da coleção estiverem
+        # desatualizados (XML mudou ou TTL expirou); ver
+        # Article.is_availability_outdated
         article.check_availability(
             user,
-            force_update=export_to_articlemeta or force_update,
+            force_update=force_update,
             timeout=timeout,
             published_collection_ids=published_collection_ids,
             collection=collection,
