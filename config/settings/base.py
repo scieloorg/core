@@ -683,6 +683,12 @@ MAINTENANCE_MODE_STATE_FILE_PATH = "maintenance_mode_state.txt"
 # Timeout function fetch_data
 FETCH_DATA_TIMEOUT = env.int("FETCH_DATA_TIMEOUT", default=10)
 
+# Disponibilidade de artigos (ArticleAvailability)
+# Tentativas por URL ao verificar disponibilidade (timeout / HTTP 5xx)
+ARTICLE_AVAILABILITY_CHECK_ATTEMPTS = env.int(
+    "ARTICLE_AVAILABILITY_CHECK_ATTEMPTS", default=2
+)
+
 ROSETTA_AUTO_COMPILE = True
 
 MODEL_TO_IMPORT_CSV = {

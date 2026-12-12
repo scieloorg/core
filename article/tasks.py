@@ -7,6 +7,7 @@ from django.utils.translation import gettext_lazy as _
 from article import controller
 from article.controller import ArticleIteratorBuilder
 from article.models import Article, ArticleFormat, ArticleSource, AMArticle
+from article.report import unavailable_items
 from article.sources.preprint import harvest_preprints
 from article.sources.xmlsps import load_article
 from collection.models import Collection
@@ -685,7 +686,13 @@ def task_check_article_availability(
     try:
         user = _get_user(self.request, username, user_id)
         article = Article.objects.get(id=article_id)
-        article.check_availability(user)
+        for collection in _select_article_collections(article, collection_acron_list):
+            article.check_availability(
+                user,
+                force_update=force_update,
+                timeout=timeout,
+                collection=collection,
+            )
     except Exception as exception:
         logging.exception(f"Error processing article ID {article_id}: {str(exception)}")
         exc_type, exc_value, exc_traceback = sys.exc_info()
@@ -701,6 +708,65 @@ def task_check_article_availability(
                 "force_update": force_update,
             },
         )
+
+
+@celery_app.task(bind=True)
+def task_recheck_article_availability(
+    self,
+    username=None,
+    user_id=None,
+    days=30,
+    collection_acron_list=None,
+    journal_acron_list=None,
+    from_pub_year=None,
+    until_pub_year=None,
+    pub_year_list=None,
+    limit=None,
+    timeout=None,
+):
+    """
+    Verifica novamente a disponibilidade dos artigos cuja verificação (por
+    coleção) foi feita há mais de ``days`` dias e gera um relatório (CSV em
+    ReportCSV) das URLs indisponíveis dos itens verificados.
+
+    Args:
+        days: idade mínima, em dias, da verificação a refazer
+        collection_acron_list / journal_acron_list: filtros opcionais
+        from_pub_year / until_pub_year: intervalo (inclusivo) do ano de
+            publicação do artigo (Article.pub_date_year)
+        pub_year_list: alternativa ao intervalo, anos específicos
+            (ex.: [2001, 2010, 2025])
+        limit: máximo de pares (artigo, coleção) por execução, dos mais
+            antigos para os mais recentes
+        timeout: timeout (segundos) da consulta de cada URL
+
+    Returns:
+        dict com totais (pares verificados, itens indisponíveis) e id do
+        ReportCSV (None se não houve itens verificados)
+    """
+    params = {
+        "days": days,
+        "collection_acron_list": collection_acron_list,
+        "journal_acron_list": journal_acron_list,
+        "from_pub_year": from_pub_year,
+        "until_pub_year": until_pub_year,
+        "pub_year_list": pub_year_list,
+        "limit": limit,
+        "timeout": timeout,
+    }
+    try:
+        user = _get_user(self.request, username=username, user_id=user_id)
+        return unavailable_items.generate_report(user, **params)
+    except Exception as e:
+        exc_type, exc_value, exc_traceback = sys.exc_info()
+        UnexpectedEvent.create(
+            action="article.tasks.task_recheck_article_availability",
+            item=str(days),
+            exception=e,
+            exc_traceback=exc_traceback,
+            detail=params,
+        )
+        raise
 
 
 @celery_app.task(bind=True)
@@ -874,6 +940,95 @@ def task_dispatch_articles(
         raise
 
 
+def _published_collection_ids(article_source, document, is_public):
+    """
+    Coleções em que esta coleta comprova que o documento está publicado:
+    o OPAC acabou de listá-lo como público (is_public True) e o XML veio
+    deste ArticleSource.
+
+    Só vale a evidência da coleta em andamento. ArticleSource gravados em
+    coletas anteriores não servem: a fonte do XML pode ter mudado (Upload,
+    ArticleMeta) e o documento pode ter deixado de ser público. Reprocessar
+    por article_source_id ou pp_xml_id, portanto, consulta todas as URLs.
+    """
+    if (
+        article_source
+        and article_source.collection_id
+        and is_public is True
+        and (document or {}).get("source_type") == ArticleSource.SOURCE_TYPE_OPAC
+    ):
+        return {article_source.collection_id}
+    return set()
+
+
+def _select_article_collections(article, collection_acron_list=None):
+    """
+    Coleções do artigo (Article.collections), opcionalmente restritas a
+    collection_acron_list. O pós-processamento (disponibilidade, exportação
+    para ArticleMeta) é feito separadamente para cada uma delas.
+    """
+    collections = article.collections or []
+    if collection_acron_list:
+        collections = [c for c in collections if c.acron3 in collection_acron_list]
+    return collections
+
+
+def _process_article_in_collection(
+    user,
+    article,
+    collection,
+    export_to_articlemeta=False,
+    force_update=None,
+    timeout=None,
+    published_collection_ids=None,
+):
+    """
+    Pós-criação/atualização do Article em UMA coleção: verifica a
+    disponibilidade das URLs da coleção e, se solicitado, despacha a
+    exportação para ArticleMeta restrita à coleção.
+
+    Falha numa coleção é registrada e não interrompe as demais.
+    """
+    try:
+        # sem force_update, reconsulta só se os registros da coleção estiverem
+        # desatualizados (PidProviderXML atualizado após a verificação); ver
+        # Article.is_availability_outdated
+        article.check_availability(
+            user,
+            force_update=force_update,
+            timeout=timeout,
+            published_collection_ids=published_collection_ids,
+            collection=collection,
+        )
+
+        if not export_to_articlemeta:
+            return
+        if not article.valid or not article.is_classic_public:
+            return
+        if not article.classic_available([collection.acron3]).exists():
+            return
+        task_export_article_to_articlemeta.delay(
+            pid_v3=article.pid_v3,
+            collection_acron_list=[collection.acron3],
+            force_update=force_update,
+            user_id=user.id,
+            username=user.username,
+        )
+    except Exception as e:
+        exc_type, exc_value, exc_traceback = sys.exc_info()
+        UnexpectedEvent.create(
+            action="article.tasks._process_article_in_collection",
+            item=f"{article} {collection.acron3}",
+            exception=e,
+            exc_traceback=exc_traceback,
+            detail={
+                "collection": collection.acron3,
+                "export_to_articlemeta": export_to_articlemeta,
+                "force_update": force_update,
+            },
+        )
+
+
 @celery_app.task(bind=True)
 def task_process_article_pipeline(
     self,
@@ -943,19 +1098,18 @@ def task_process_article_pipeline(
 
         pp_xml.collections.set(article.collections)
 
-        article.check_availability(
-            user, force_update=export_to_articlemeta or force_update, timeout=timeout
+        published_collection_ids = _published_collection_ids(
+            article_source, document, is_public
         )
-
-        if export_to_articlemeta:
-            if not article.is_classic_public or not article.valid:
-                return
-            task_export_article_to_articlemeta.delay(
-                pid_v3=article.pid_v3,
-                collection_acron_list=collection_acron_list,
+        for collection in _select_article_collections(article, collection_acron_list):
+            _process_article_in_collection(
+                user,
+                article,
+                collection,
+                export_to_articlemeta=export_to_articlemeta,
                 force_update=force_update,
-                user_id=user.id,
-                username=user.username,
+                timeout=timeout,
+                published_collection_ids=published_collection_ids,
             )
     except Exception as e:
         exc_type, exc_value, exc_traceback = sys.exc_info()

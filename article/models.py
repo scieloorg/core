@@ -5,6 +5,7 @@ import traceback
 from datetime import datetime
 from functools import cached_property
 
+from django.conf import settings
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, models
 from django.db.models import Q, Count, Min
@@ -41,7 +42,7 @@ from core.models import (
     TextLanguageMixin,
     CharFieldLangMixin,
 )
-from core.utils.utils import NonRetryableError, fetch_data
+from core.utils.utils import NonRetryableError, check_url_availability
 from doi.models import DOI
 from doi_manager.models import CrossRefConfiguration
 from institution.models import Publisher, Sponsor
@@ -819,8 +820,19 @@ class Article(
 
     @property
     def urls_data(self):
+        return self.get_urls_data()
+
+    def get_urls_data(self, collection=None):
+        """
+        URLs (classic e new) do artigo nas coleções do periódico. Com
+        collection, monta somente as URLs desta coleção (evita consultar
+        legacy_article das demais).
+        """
         urls = []
-        for sj in self.journal.scielojournal_set.select_related("collection").all():
+        scielo_journals = self.journal.scielojournal_set.select_related("collection")
+        if collection:
+            scielo_journals = scielo_journals.filter(collection=collection)
+        for sj in scielo_journals:
             try:
                 pid_v2 = (
                     self.legacy_article.filter(collection=sj.collection).first().pid
@@ -852,19 +864,46 @@ class Article(
             params["collection__acron3__in"] = collection_acron_list
         return self.article_availability.filter(available=True, **params)
 
-    def check_availability(self, user, force_update=False, timeout=None):
+    def check_availability(
+        self,
+        user,
+        force_update=False,
+        timeout=None,
+        published_collection_ids=None,
+        collection=None,
+    ):
+        """
+        published_collection_ids: coleções em que a coleta em andamento já
+        comprova que o documento está publicado (ex.: o OPAC acabou de listá-lo
+        como público). As URLs dessas coleções não são consultadas; as demais,
+        sim. Não usar dados gravados de coletas anteriores: a fonte do XML e a
+        publicação podem ter mudado desde então.
+
+        collection: limita a verificação às URLs desta coleção (as URLs das
+        demais coleções não são consultadas nem removidas). Sem collection,
+        verifica todas as coleções do artigo.
+        """
         try:
             if not self.is_pp_xml_valid():
                 return False
 
-            if not force_update and self.is_available():
+            if (
+                not force_update
+                and self.is_available(collection=collection)
+                and not self.is_availability_outdated(collection=collection)
+            ):
                 return self.mark_as_available()
 
-            urls = []
-            for item in self.article_availability.all():
-                urls.append(item.url)
+            urls = [
+                item.url
+                for item in self.article_availability.all()
+                if not collection or item.collection_id == collection.id
+            ]
 
-            for item in self.urls_data:
+            published_collection_ids = set(published_collection_ids or ())
+            for item in self.get_urls_data(collection=collection):
+                if collection and item["collection"].id != collection.id:
+                    continue
                 if item["url"] in urls:
                     urls.remove(item["url"])
                 ArticleAvailability.create_or_update(
@@ -875,6 +914,9 @@ class Article(
                     fmt=item["format"],
                     lang=item.get("lang"),
                     timeout=timeout,
+                    published_by_source=(
+                        item["collection"].id in published_collection_ids
+                    ),
                 )
             if urls:
                 self.article_availability.filter(url__in=urls).delete()
@@ -887,9 +929,35 @@ class Article(
                 exception=e,
                 exc_traceback=exc_traceback,
                 detail={
-                    "traceback": traceback.format_exc()
+                    "collection": collection and collection.acron3,
+                    "traceback": traceback.format_exc(),
                 },
             )
+
+    def is_availability_outdated(self, collection=None):
+        """
+        Indica se os registros de disponibilidade (da coleção, se informada)
+        precisam ser reconsultados:
+        o PidProviderXML foi atualizado depois da verificação mais antiga
+        (XML novo/alterado ou dados de registro alterados; XML idêntico não
+        regrava o PidProviderXML, ver PidProviderXML.is_updated).
+        Sem registros, está desatualizado.
+
+        No pipeline, load_article grava o PidProviderXML (mark_as_done) antes
+        de check_availability, portanto a verificação feita em seguida fica
+        mais recente que PidProviderXML.updated.
+        """
+        records = self.article_availability.all()
+        if collection:
+            records = records.filter(collection=collection)
+        oldest_check = records.aggregate(oldest=Min("updated"))["oldest"]
+        if not oldest_check:
+            return True
+
+        pp_xml_updated = self.pp_xml and self.pp_xml.updated
+        if pp_xml_updated and pp_xml_updated > oldest_check:
+            return True
+        return False
 
     def mark_as_available(self):
         save = False
@@ -912,9 +980,9 @@ class Article(
             self.save()
         return self.is_public
 
-    def is_available(self, collection_acron_list=None, fmt=None):
+    def is_available(self, collection_acron_list=None, fmt=None, collection=None):
         return self.get_availability(
-            fmt=fmt, collection_acron_list=collection_acron_list
+            fmt=fmt, collection_acron_list=collection_acron_list, collection=collection
         ).exists()
 
     def new_available(self, collection_acron_list=None):
@@ -1909,6 +1977,9 @@ class ArticleSource(CommonControlField):
 
         raise ValueError("ArticleSource.get requires url")
 
+    # document["source_type"] dos documentos do OPACHarvester
+    SOURCE_TYPE_OPAC = "opac"
+
     @classmethod
     def create(cls, user, url=None, source_date=None, collection=None, pid=None, is_public=None, detail=None):
         if not url:
@@ -2252,6 +2323,7 @@ class ArticleAvailability(CommonControlField):
         fmt,
         lang,
         timeout=None,
+        published_by_source=False,
     ):
         try:
             obj = cls(
@@ -2262,7 +2334,10 @@ class ArticleAvailability(CommonControlField):
                 lang=lang,
                 creator=user,
             )
-            obj.check_availability(timeout)
+            if published_by_source:
+                obj.mark_as_published_by_source()
+            else:
+                obj.check_availability(timeout)
             obj.save()
             return obj
         except IntegrityError:
@@ -2278,6 +2353,7 @@ class ArticleAvailability(CommonControlField):
         fmt,
         lang,
         timeout=None,
+        published_by_source=False,
     ):
         try:
             if lang:
@@ -2286,7 +2362,7 @@ class ArticleAvailability(CommonControlField):
             obj.fmt = fmt
             obj.lang = lang
             obj.collection = collection
-            obj.update(user, timeout)
+            obj.update(user, timeout, published_by_source=published_by_source)
             return obj
         except cls.DoesNotExist:
             return cls.create(
@@ -2297,7 +2373,20 @@ class ArticleAvailability(CommonControlField):
                 fmt=fmt,
                 lang=lang,
                 timeout=timeout,
+                published_by_source=published_by_source,
             )
+
+    def mark_as_published_by_source(self):
+        """
+        A coleta em andamento (OPAC) comprova que o documento está publicado
+        nesta coleção: registra como disponível sem consultar a URL
+        (substitui check_availability).
+        """
+        if not self.available or self.error:
+            self.available = True
+            self.error = None
+            self.updated = timezone.now()
+        return self.available
 
     def check_availability(self, timeout=None):
         if not self.collection.is_active:
@@ -2323,8 +2412,11 @@ class ArticleAvailability(CommonControlField):
             self.updated = timezone.now()
         return available
 
-    def update(self, user, timeout=None):
-        self.check_availability(timeout)
+    def update(self, user, timeout=None, published_by_source=False):
+        if published_by_source:
+            self.mark_as_published_by_source()
+        else:
+            self.check_availability(timeout)
         self.updated_by = user
         self.save()
 
@@ -2376,11 +2468,11 @@ class ArticleAvailability(CommonControlField):
 
 
 def check_url(url, timeout=None):
-    try:
-        fetch_data(url, timeout=timeout or 30)
-        return True
-    except Exception as e:
-        raise
+    return check_url_availability(
+        url,
+        timeout=timeout or 30,
+        attempts=getattr(settings, "ARTICLE_AVAILABILITY_CHECK_ATTEMPTS", 2),
+    )
 
 
 class ArticleAffiliation(AffiliationMixin, CommonControlField):

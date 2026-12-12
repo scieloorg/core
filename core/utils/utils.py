@@ -89,6 +89,51 @@ def fetch_data(url, headers=None, json=False, timeout=FETCH_DATA_TIMEOUT, verify
     return response.content if not json else response.json()
 
 
+def check_url_availability(url, timeout=None, attempts=2, verify=False):
+    """
+    Verifica se a URL responde com sucesso, sem baixar o conteúdo: faz GET
+    com stream=True e fecha a conexão após ler o status (HEAD não é usado
+    porque nem todos os servidores o tratam como GET).
+
+    Diferente de fetch_data, faz poucas tentativas (attempts): uma falha
+    transitória será verificada novamente numa próxima execução.
+
+    Returns:
+        True se a URL responde com status < 400.
+    Raises:
+        RetryableError: timeout, erro de conexão ou HTTP 5xx (após attempts)
+        NonRetryableError: URL inválida ou HTTP 4xx
+    """
+
+    @retry(
+        retry=retry_if_exception_type(RetryableError),
+        wait=wait_exponential(multiplier=1, min=1, max=3),
+        stop=stop_after_attempt(max(1, attempts or 1)),
+        reraise=True,
+    )
+    def _check():
+        try:
+            with requests.get(
+                url, timeout=timeout, verify=verify, stream=True
+            ) as response:
+                status_code = response.status_code
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
+            raise RetryableError(exc) from exc
+        except (
+            requests.exceptions.InvalidSchema,
+            requests.exceptions.MissingSchema,
+            requests.exceptions.InvalidURL,
+        ) as exc:
+            raise NonRetryableError(exc) from exc
+        if 500 <= status_code < 600:
+            raise RetryableError(f"HTTP {status_code}: {url}")
+        if status_code >= 400:
+            raise NonRetryableError(f"HTTP {status_code}: {url}")
+        return True
+
+    return _check()
+
+
 def _get_user(request, username=None, user_id=None):
     try:
         if request.user.is_authenticated:
