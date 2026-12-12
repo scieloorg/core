@@ -378,10 +378,15 @@ def add_data_availability_status(xmltree, errors, article, user):
         # SAVE OBRIGATÓRIO ANTES DE ADICIONAR OS ITENS M2M
         article.save()
 
-        for item in items:
-            DataAvailabilityStatement.create_or_update(
-                user=user, article=article, **item
-            )
+        # habilitar novamente, quando achar necessário
+        # atualmente pode ser um texto maior que o projetado (250), causando exceção,
+        # e parece que não há necessidade de gravar os itens de declaração de disponibilidade de dados,
+        # necessário reavaliar a demanda de armazenar então revisar a modelagem
+        # Adiciona os itens de declaração de disponibilidade de dados
+        # for item in items:
+        #     DataAvailabilityStatement.create_or_update(
+        #         user=user, article=article, **item
+        #     )
     except Exception as e:
         add_error(errors, "add_data_availability_status", e)
 
