@@ -1,6 +1,7 @@
-from django.urls import reverse
+from django.urls import path, reverse
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
+from wagtail import hooks
 from wagtail.admin.viewsets.base import ViewSet
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSet, SnippetViewSetGroup
@@ -15,6 +16,7 @@ from article.models import (
     AMArticle,
     ArticlePeerReviewStats
 )
+from article.views import article_source_dates_view
 from config.menu import get_menu_order
 
 
@@ -241,6 +243,17 @@ class VisualElementTotalsViewSet(ViewSet):
         return reverse("visual_element_totals")
 
 
+class ArticleSourceDatesViewSet(ViewSet):
+    name = "article_source_dates"
+    icon = "table"
+    menu_label = _("Article Source Dates by Month")
+    add_to_admin_menu = False
+
+    @cached_property
+    def menu_url(self):
+        return reverse("article_source_dates")
+
+
 class ArticleSnippetViewSetGroup(SnippetViewSetGroup):
     menu_label = _("Articles")
     menu_icon = "folder-open-inverse"
@@ -255,7 +268,19 @@ class ArticleSnippetViewSetGroup(SnippetViewSetGroup):
         AMArticleSnippetViewSet,
         ArticlePeerReviewStatsSnippetViewSet,
         VisualElementTotalsViewSet,
+        ArticleSourceDatesViewSet,
     )
 
 
 register_snippet(ArticleSnippetViewSetGroup)
+
+
+@hooks.register("register_admin_urls")
+def register_article_source_dates_urls():
+    return [
+        path(
+            "article/source-dates/",
+            article_source_dates_view,
+            name="article_source_dates",
+        ),
+    ]
