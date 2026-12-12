@@ -1,0 +1,29 @@
+{% extends "wagtailadmin/generic/base.html" %}
+{% load i18n %}
+
+{% block main_content %}
+    <table class="listing">
+        <thead>
+            <tr>
+                <th>{% trans "Year-month" %}</th>
+                <th>{% trans "Oldest source date" %}</th>
+                <th>{% trans "Most recent source date" %}</th>
+                <th>{% trans "Total" %}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in rows %}
+                <tr>
+                    <td>{{ row.ano_mes|default:"-" }}</td>
+                    <td>{{ row.menos_recente|default:"-" }}</td>
+                    <td>{{ row.mais_recente|default:"-" }}</td>
+                    <td>{{ row.total }}</td>
+                </tr>
+            {% empty %}
+                <tr>
+                    <td colspan="4">{% trans "No article sources found." %}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% endblock %}
