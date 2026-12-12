@@ -70,6 +70,43 @@ def add_error(errors, function_name, error, **kwargs):
     errors.append(error_dict)
 
 
+class FailedAttributes:
+    """
+    Identifica os atributos de Article que tiveram erro na carga.
+
+    `start(attribute)` marca o início da carga de um atributo; os erros
+    adicionados a `errors` até o próximo `start` (ou `names()`) são
+    atribuídos a ele. Assim os erros das funções auxiliares (ex.:
+    get_or_create_language chamada por create_or_update_keywords) e a
+    exceção que interrompe a carga contam para o atributo em carga.
+    """
+
+    def __init__(self, errors):
+        self.errors = errors
+        self.attribute = None
+        self.size = len(errors)
+        self._names = []
+
+    def start(self, attribute):
+        self._close()
+        self.attribute = attribute
+        self.size = len(self.errors)
+
+    def _close(self):
+        if (
+            self.attribute
+            and len(self.errors) > self.size
+            and self.attribute not in self._names
+        ):
+            self._names.append(self.attribute)
+
+    def names(self):
+        self._close()
+        self.attribute = None
+        self.size = len(self.errors)
+        return list(self._names)
+
+
 def load_article(user, pp_xml):
     """
     Carrega um artigo a partir de XML.
@@ -100,6 +137,7 @@ def load_article(user, pp_xml):
     article = None
     messages = [f"load article {pp_xml}"]
     errors = []
+    failed = FailedAttributes(errors)
 
     # Validações iniciais
     if not user:
@@ -127,11 +165,13 @@ def load_article(user, pp_xml):
 
         messages.append(f"Pid Provider XML: {pid_v3} {sps_pkg_name}")
 
+        failed.start(choices.LOAD_ATTRIBUTE_JOURNAL)
         journal = get_journal(xmltree=xmltree, errors=errors)
         if not journal:
             raise ValueError(
                 f"Not found journal for pid provider xml: {pid_v3} {sps_pkg_name}"
             )
+        failed.start(choices.LOAD_ATTRIBUTE_ISSUE)
         issue = get_issue(
             xmltree=xmltree,
             journal=journal,
@@ -144,6 +184,7 @@ def load_article(user, pp_xml):
             )
 
         # CRIAÇÃO/OBTENÇÃO DO OBJETO PRINCIPAL
+        failed.start(choices.LOAD_ATTRIBUTE_ARTICLE)
         try:
             article = Article.objects.get(
                 pp_xml=pp_xml,
@@ -167,18 +208,25 @@ def load_article(user, pp_xml):
         article.sps_pkg_name = sps_pkg_name
 
         # CAMPOS SIMPLES EXTRAÍDOS DO XML
+        failed.start(choices.LOAD_ATTRIBUTE_PIDS)
         set_pids(xmltree=xmltree, article=article, errors=errors)
+        failed.start(choices.LOAD_ATTRIBUTE_PUB_DATE)
         set_date_pub(xmltree=xmltree, article=article, errors=errors)
+        failed.start(choices.LOAD_ATTRIBUTE_LICENSE)
         set_license(user, xmltree=xmltree, article=article, errors=errors)
+        failed.start(choices.LOAD_ATTRIBUTE_PAGES)
         set_first_last_page_elocation_id(
             xmltree=xmltree, article=article, errors=errors
         )
+        failed.start(choices.LOAD_ATTRIBUTE_ARTICLE_TYPE)
         article.article_type = get_or_create_article_type(
             xmltree=xmltree, user=user, errors=errors
         )
+        failed.start(choices.LOAD_ATTRIBUTE_PEER_REVIEW_STATS)
         add_peer_review_dates(xmltree=xmltree, article=article, errors=errors)
 
         # FOREIGN KEYS SIMPLES
+        failed.start(choices.LOAD_ATTRIBUTE_ARTICLE)
         article.journal = journal
         article.issue = issue
         article.save()
@@ -187,74 +235,92 @@ def load_article(user, pp_xml):
             f"Saving article {article.pid_v3} {sps_pkg_name} {xml_with_pre.main_doi}"
         )
 
+        failed.start(choices.LOAD_ATTRIBUTE_DATA_AVAILABILITY_STATUS)
         add_data_availability_status(
             xmltree=xmltree, errors=errors, article=article, user=user
         )
 
         # MANY-TO-MANY (requerem que o objeto esteja salvo)
+        failed.start(choices.LOAD_ATTRIBUTE_LANGUAGES)
         article.languages.set(
             get_or_create_languages(xmltree=xmltree, user=user, errors=errors)
         )
 
+        failed.start(choices.LOAD_ATTRIBUTE_SECTIONS)
         article.sections.set(
             get_or_create_toc_sections(
                 xmltree=xmltree, user=user, errors=errors, issue=article.issue
             )
         )
+        failed.start(choices.LOAD_ATTRIBUTE_TITLES)
         article.titles.set(
             create_or_update_titles(
                 xmltree=xmltree, user=user, item=pid_v3, errors=errors
             )
         )
+        failed.start(choices.LOAD_ATTRIBUTE_ABSTRACTS)
         article.abstracts.set(
             create_or_update_abstract(
                 xmltree=xmltree, user=user, article=article, item=pid_v3, errors=errors
             )
         )
+        failed.start(choices.LOAD_ATTRIBUTE_KEYWORDS)
         article.keywords.set(
             create_or_update_keywords(
                 xmltree=xmltree, user=user, item=pid_v3, errors=errors
             )
         )
+        failed.start(choices.LOAD_ATTRIBUTE_CONTRIB_PERSONS)
         article.contrib_persons.all().delete()
         create_or_update_contrib_persons(
             xmltree=xmltree, article=article, user=user, item=pid_v3, errors=errors
         )
+        failed.start(choices.LOAD_ATTRIBUTE_CONTRIB_COLLABS)
         create_or_update_contrib_collabs(
             xmltree=xmltree, article=article, user=user, item=pid_v3, errors=errors
         )
+        failed.start(choices.LOAD_ATTRIBUTE_FUNDINGS)
         article.fundings.set(
             get_or_create_fundings(
                 xmltree=xmltree, user=user, item=pid_v3, errors=errors
             )
         )
+        failed.start(choices.LOAD_ATTRIBUTE_DOI)
         article.doi.set(get_or_create_doi(xmltree=xmltree, user=user, errors=errors))
 
+        failed.start(choices.LOAD_ATTRIBUTE_RELATED_ARTICLES)
         add_related_articles(xmltree=xmltree, article=article, user=user, errors=errors)
 
+        failed.start(choices.LOAD_ATTRIBUTE_COUNTS)
         create_or_update_article_counts(
             xmltree=xmltree, article=article, user=user, errors=errors
         )
 
+        failed.start(choices.LOAD_ATTRIBUTE_LEGACY_KEYS)
         try:
             article.create_legacy_keys(user)
         except Exception as e:
             # artigo gravado; falta de chaves legadas fica registrada como
             # erro do artigo (não é marcado como completo)
             add_error(errors, "create_legacy_keys", e)
+        failed.start(choices.LOAD_ATTRIBUTE_PIDS)
         if not article.pid_v2:
             raise ValueError(f"Article has no PID v2: {article.pid_v3}")
 
-        return finish(article, errors, messages)
+        return finish(article, errors, messages, failed.names())
     except Exception as e:
+        # a exceção conta para o atributo que estava em carga
         add_error(errors, "load_article", e)
-        finish(article, errors, messages)
+        finish(article, errors, messages, failed.names())
         raise
 
 
-def finish(article, errors, messages):
+def finish(article, errors, messages, failed_attributes=None):
     if not article:
         return
+
+    # substitui o resultado da carga anterior: um atributo corrigido sai da lista
+    article.failed_attributes = failed_attributes or None
 
     detail = {}
     if errors:

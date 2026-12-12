@@ -186,6 +186,14 @@ class Article(
     keywords = models.ManyToManyField(Keyword, blank=True)
     valid = models.BooleanField(default=False, blank=True, null=True)
     errors = models.JSONField(default=None, blank=True, null=True)
+    # nomes dos atributos com erro na última carga (choices.LOAD_ATTRIBUTES);
+    # diferente de errors, só os nomes, para filtrar o que recarregar
+    failed_attributes = models.JSONField(
+        _("Attributes with load errors"),
+        default=None,
+        blank=True,
+        null=True,
+    )
     is_public = models.BooleanField(default=False, blank=True, null=True)
     is_classic_public = models.BooleanField(default=False, blank=True, null=True)
     is_new_public = models.BooleanField(default=False, blank=True, null=True)
@@ -301,6 +309,7 @@ class Article(
         FieldPanel("valid", read_only=True),
     ]
     panels_errors = [
+        FieldPanel("failed_attributes", read_only=True),
         FieldPanel("errors", read_only=True),
         InlinePanel("events", label=_("Events")),
     ]

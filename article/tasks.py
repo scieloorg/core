@@ -799,6 +799,9 @@ def task_dispatch_articles(
     proc_status_list=None,
     # --- ativa article ---
     data_status_list=None,
+    # restringe article aos que tiveram erro na carga destes atributos
+    # (choices.LOAD_ATTRIBUTES)
+    failed_attribute_list=None,
     # --- ativa article_source ---
     article_source_status_list=None,
     # --- timeout (segundos) para baixar XML e verificar disponibilidade ---
@@ -817,6 +820,7 @@ def task_dispatch_articles(
         "auto_solve_pid_conflict": auto_solve_pid_conflict,
         "proc_status_list": proc_status_list,
         "data_status_list": data_status_list,
+        "failed_attribute_list": failed_attribute_list,
         "article_source_status_list": article_source_status_list,
         "timeout": timeout,
     }
@@ -851,7 +855,10 @@ def task_dispatch_articles(
                 article_source_status_list=article_source_status_list
             ),
             builder.from_pid_provider(proc_status_list=proc_status_list),
-            builder.from_article(data_status_list=data_status_list)
+            builder.from_article(
+                data_status_list=data_status_list,
+                failed_attribute_list=failed_attribute_list,
+            ),
         )
 
         for item_iterator in item_iterators:

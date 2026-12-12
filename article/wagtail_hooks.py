@@ -1,10 +1,13 @@
+import django_filters
 from django.urls import reverse
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
+from wagtail.admin.filters import WagtailFilterSet
 from wagtail.admin.viewsets.base import ViewSet
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSet, SnippetViewSetGroup
 
+from article import choices
 from article.models import (
     Article,
     ArticleExporter,
@@ -39,6 +42,32 @@ class ArticleAvailabilitySnippetViewSet(SnippetViewSet):
 # register_snippet(ArticleAvailabilitySnippetViewSet)
 
 
+class ArticleFilterSet(WagtailFilterSet):
+    failed_attributes = django_filters.ChoiceFilter(
+        choices=choices.LOAD_ATTRIBUTES,
+        label=_("Attributes with load errors"),
+        method="filter_failed_attributes",
+    )
+
+    class Meta:
+        model = Article
+        fields = [
+            "is_public",
+            "is_classic_public",
+            "is_new_public",
+            "data_status",
+            "valid",
+            "journal__scielojournal__collection",
+            "article_type",
+            "data_availability_status",
+        ]
+
+    def filter_failed_attributes(self, queryset, name, value):
+        if not value:
+            return queryset
+        return queryset.filter(failed_attributes__contains=[value])
+
+
 class ArticleSnippetViewSet(SnippetViewSet):
     model = Article
     menu_label = _("Article")
@@ -56,16 +85,7 @@ class ArticleSnippetViewSet(SnippetViewSet):
         "created",
         "updated",
     )
-    list_filter = [
-        "is_public",
-        "is_classic_public",
-        "is_new_public",
-        "data_status",
-        "valid",
-        "journal__scielojournal__collection",
-        "article_type",
-        "data_availability_status",
-    ]
+    filterset_class = ArticleFilterSet
     search_fields = (
         "titles__plain_text",
         "pid_v2",

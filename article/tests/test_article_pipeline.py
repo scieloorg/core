@@ -228,6 +228,7 @@ class TestTaskDispatchArticles(unittest.TestCase):
             task_dispatch_articles(
                 proc_status_list=["todo"],
                 data_status_list=["pending"],
+                failed_attribute_list=["keywords"],
                 article_source_status_list=["error"],
             )
 
@@ -235,7 +236,9 @@ class TestTaskDispatchArticles(unittest.TestCase):
             article_source_status_list=["error"]
         )
         builder.from_pid_provider.assert_called_once_with(proc_status_list=["todo"])
-        builder.from_article.assert_called_once_with(data_status_list=["pending"])
+        builder.from_article.assert_called_once_with(
+            data_status_list=["pending"], failed_attribute_list=["keywords"]
+        )
 
     def test_builder_constructed_without_harvest_only_kwargs(self):
         """

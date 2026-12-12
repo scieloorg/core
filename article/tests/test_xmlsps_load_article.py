@@ -545,6 +545,7 @@ class LoadArticleFromXMLTest(XMLToArticleTestCase):
 
     def test_load_finishes_without_errors(self):
         self.assertNotIn("errors", self.article.errors or {})
+        self.assertIsNone(self.article.failed_attributes)
         self.assertTrue(self.article.valid)
         self.assertEqual(self.article.data_status, choices.DATA_STATUS_COMPLETED)
         self.assertEqual(
@@ -1061,3 +1062,4 @@ class LoadArticleXMLVariationsTest(XMLToArticleTestCase):
         article = Article.objects.get(pid_v3=EXPECTED_PID_V3)
         self.assertFalse(article.valid)
         self.assertIn("errors", article.errors)
+        self.assertIn(choices.LOAD_ATTRIBUTE_PIDS, article.failed_attributes)
