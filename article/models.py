@@ -92,17 +92,31 @@ class AMArticle(BaseLegacyRecord):
         related_name="legacy_article",
     )
 
-    panels = [
-        AutocompletePanel("collection"),
+    # collection e pid são definidos somente pelo sistema (importação do
+    # ArticleMeta ou geração automática); campos read_only são excluídos
+    # do form, então o usuário não os altera na criação nem na edição.
+    panels_legacy_article = [
+        AutocompletePanel("collection", read_only=True),
         FieldPanel("new_record"),
-        FieldPanel("pid"),
+        FieldPanel("pid", read_only=True),
         FieldPanel("allow_import_from_am"),
         FieldPanel("allow_export_to_am"),
         FieldPanel("status"),
+    ]
+
+    panels_articlemeta = [
         FieldPanel("processing_date"),
         FieldPanel("url"),
         FieldPanel("data", read_only=True),
     ]
+
+    edit_handler = TabbedInterface(
+        [
+            ObjectList(panels_legacy_article, heading=_("Legacy article")),
+            ObjectList(panels_articlemeta, heading=_("ArticleMeta")),
+        ]
+    )
+
 
     class Meta:
         verbose_name = _("Legacy article")
