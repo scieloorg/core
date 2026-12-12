@@ -2,9 +2,10 @@ import logging
 import os
 import sys
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import cached_property
 
+from django.conf import settings
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, models
 from django.db.models import Q, Count, Min
@@ -41,7 +42,7 @@ from core.models import (
     TextLanguageMixin,
     CharFieldLangMixin,
 )
-from core.utils.utils import NonRetryableError, fetch_data
+from core.utils.utils import NonRetryableError, check_url_availability
 from doi.models import DOI
 from doi_manager.models import CrossRefConfiguration
 from institution.models import Publisher, Sponsor
@@ -819,8 +820,19 @@ class Article(
 
     @property
     def urls_data(self):
+        return self.get_urls_data()
+
+    def get_urls_data(self, collection=None):
+        """
+        URLs (classic e new) do artigo nas coleções do periódico. Com
+        collection, monta somente as URLs desta coleção (evita consultar
+        legacy_article das demais).
+        """
         urls = []
-        for sj in self.journal.scielojournal_set.select_related("collection").all():
+        scielo_journals = self.journal.scielojournal_set.select_related("collection")
+        if collection:
+            scielo_journals = scielo_journals.filter(collection=collection)
+        for sj in scielo_journals:
             try:
                 pid_v2 = (
                     self.legacy_article.filter(collection=sj.collection).first().pid
@@ -875,7 +887,11 @@ class Article(
             if not self.is_pp_xml_valid():
                 return False
 
-            if not force_update and self.is_available(collection=collection):
+            if (
+                not force_update
+                and self.is_available(collection=collection)
+                and not self.is_availability_outdated(collection=collection)
+            ):
                 return self.mark_as_available()
 
             urls = [
@@ -885,7 +901,7 @@ class Article(
             ]
 
             published_collection_ids = set(published_collection_ids or ())
-            for item in self.urls_data:
+            for item in self.get_urls_data(collection=collection):
                 if collection and item["collection"].id != collection.id:
                     continue
                 if item["url"] in urls:
@@ -917,6 +933,30 @@ class Article(
                     "traceback": traceback.format_exc(),
                 },
             )
+
+    def is_availability_outdated(self, collection=None):
+        """
+        Indica se os registros de disponibilidade (da coleção, se informada)
+        precisam ser reconsultados:
+          - o XML mudou (nova XMLVersion) depois da verificação mais antiga; ou
+          - a verificação mais antiga tem mais de ARTICLE_AVAILABILITY_TTL_DAYS.
+        Sem registros, está desatualizado.
+        """
+        records = self.article_availability.all()
+        if collection:
+            records = records.filter(collection=collection)
+        oldest_check = records.aggregate(oldest=Min("updated"))["oldest"]
+        if not oldest_check:
+            return True
+
+        ttl_days = getattr(settings, "ARTICLE_AVAILABILITY_TTL_DAYS", 7)
+        if oldest_check < timezone.now() - timedelta(days=ttl_days):
+            return True
+
+        xml_version = self.pp_xml and self.pp_xml.current_version
+        if xml_version and xml_version.created and xml_version.created > oldest_check:
+            return True
+        return False
 
     def mark_as_available(self):
         save = False
@@ -2427,11 +2467,11 @@ class ArticleAvailability(CommonControlField):
 
 
 def check_url(url, timeout=None):
-    try:
-        fetch_data(url, timeout=timeout or 30)
-        return True
-    except Exception as e:
-        raise
+    return check_url_availability(
+        url,
+        timeout=timeout or 30,
+        attempts=getattr(settings, "ARTICLE_AVAILABILITY_CHECK_ATTEMPTS", 2),
+    )
 
 
 class ArticleAffiliation(AffiliationMixin, CommonControlField):
