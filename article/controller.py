@@ -227,6 +227,10 @@ def export_article_to_articlemeta_in_collection(
     Verifica a disponibilidade (se force_update) e exporta o artigo para
     ArticleMeta numa única coleção. Falha numa coleção é registrada e não
     interrompe as demais.
+
+    A verificação não é forçada: só reconsulta as URLs se os registros da
+    coleção estiverem desatualizados (Article.is_availability_outdated).
+    force_update aqui se refere à reexportação.
     """
     try:
         if force_update:
