@@ -2,7 +2,7 @@ import logging
 import os
 import sys
 import traceback
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import cached_property
 
 from django.conf import settings
@@ -938,10 +938,9 @@ class Article(
         """
         Indica se os registros de disponibilidade (da coleção, se informada)
         precisam ser reconsultados:
-          - o PidProviderXML foi atualizado depois da verificação mais antiga
-            (XML novo/alterado ou dados de registro alterados; XML idêntico não
-            regrava o PidProviderXML, ver PidProviderXML.is_updated); ou
-          - a verificação mais antiga tem mais de ARTICLE_AVAILABILITY_TTL_DAYS.
+        o PidProviderXML foi atualizado depois da verificação mais antiga
+        (XML novo/alterado ou dados de registro alterados; XML idêntico não
+        regrava o PidProviderXML, ver PidProviderXML.is_updated).
         Sem registros, está desatualizado.
 
         No pipeline, load_article grava o PidProviderXML (mark_as_done) antes
@@ -953,10 +952,6 @@ class Article(
             records = records.filter(collection=collection)
         oldest_check = records.aggregate(oldest=Min("updated"))["oldest"]
         if not oldest_check:
-            return True
-
-        ttl_days = getattr(settings, "ARTICLE_AVAILABILITY_TTL_DAYS", 7)
-        if oldest_check < timezone.now() - timedelta(days=ttl_days):
             return True
 
         pp_xml_updated = self.pp_xml and self.pp_xml.updated
