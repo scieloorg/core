@@ -1239,21 +1239,23 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
             try:
                 records = cls.select_records(xml_adapter)
                 select_record_response = select_record(xml_adapter, records)
+                # retira o objeto PidProviderXML (não serializável em JSON)
+                # antes de select_record_response entrar em response
+                registered = select_record_response.pop("registered", None)
                 if select_record_response.get("multiple_matched_items"):
                     raise cls.MultipleObjectsReturned
                 matched_items = select_record_response.get("matched_items")
                 unmatched_items = select_record_response.get("unmatched_items")
                 if matched_items or unmatched_items:
                     response["select_record_response"] = select_record_response
-                try:
-                    registered = select_record_response.pop("registered")
-                    event_status = "updated"
-                except KeyError:
+                if not registered:
                     raise cls.DoesNotExist
+                event_status = "updated"
             except cls.DoesNotExist as exc:
                 registered = None
                 event_status = "created"
             except cls.MultipleObjectsReturned as exc:
+                registered = None
                 event_status = "multiple"
                 response["select_record_response"] = select_record_response
                 raise exceptions.QueryDocumentMultipleObjectsReturnedError(exc)
@@ -1952,15 +1954,16 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
             try:
                 records = cls.select_records(xml_adapter)
                 select_record_response = select_record(xml_adapter, records)
+                # retira o objeto PidProviderXML (não serializável em JSON)
+                # antes de select_record_response entrar em response
+                registered = select_record_response.pop("registered", None)
                 if select_record_response.get("multiple_matched_items"):
                     raise cls.MultipleObjectsReturned
                 matched_items = select_record_response.get("matched_items")
                 unmatched_items = select_record_response.get("unmatched_items")
                 if matched_items or unmatched_items:
                     response["select_record_response"] = select_record_response
-                try:
-                    registered = select_record_response.pop("registered")
-                except KeyError:
+                if not registered:
                     raise cls.DoesNotExist
             except cls.DoesNotExist as exc:
                 response.update({

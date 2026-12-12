@@ -447,8 +447,12 @@ class UnmatchedPathTest(RegisterTestBase):
             }
             response = PidProviderXML.register(self.xml, "file.xml", self.user)
 
-        self.assert_recorded_status("multiple")
+        kwargs = self.assert_recorded_status("multiple")
         self.assertIn("error_msg", response)
+        self.assertIsNone(kwargs.get("pid_provider_xml"))
+        # o objeto PidProviderXML (não serializável em JSON) não pode ir
+        # para a resposta (resultado da task celery / detail da auditoria)
+        self.assertNotIn("registered", response["select_record_response"])
 
 
 class BadRequestPathTest(RegisterTestBase):
