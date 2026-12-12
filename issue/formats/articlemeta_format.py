@@ -377,9 +377,11 @@ class ArticlemetaIssueFormatter:
 
     def _format_code_sections(self):
         data = []
+        # somente as seções da coleção exportada
+        collection = self.scielo_journal and self.scielo_journal.collection
         for toc in self.obj.table_of_contents.select_related(
             "journal_toc", "journal_toc__language"
-        ).all():
+        ).filter(journal_toc__collection=collection):
             journal_toc = toc.journal_toc
             if not journal_toc:
                 continue

@@ -2,6 +2,7 @@ from collections import Counter
 from datetime import datetime
 from itertools import product
 
+from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from packtools.sps.models.article_abstract import ArticleAbstract
 from packtools.sps.models.article_and_subarticles import ArticleAndSubArticles
@@ -523,11 +524,20 @@ def get_or_create_toc_sections(xmltree, user, errors, issue):
     """
     data = []
     try:
-        if not issue.table_of_contents.exists():
-            # AMIssue criados no core (Issue.create_legacy_keys) não aceitam
-            # dados do ArticleMeta; não há de onde extrair sections
-            for am_issue in AMIssue.objects.filter(new_record=issue).exclude(allow_import_from_am=False):
-                load_issue_sections(user, issue, am_issue=am_issue)
+        # carrega as sections das coleções que ainda não têm sections
+        # (sem dados coletados ou com v49)
+        # AMIssue criados no core (Issue.create_legacy_keys) não aceitam
+        # dados do ArticleMeta; não há de onde extrair sections
+        collections_with_sections = issue.table_of_contents.values_list(
+            "journal_toc__collection", flat=True
+        )
+        for am_issue in (
+            AMIssue.objects.filter(new_record=issue)
+            .exclude(allow_import_from_am=False)
+            .exclude(collection__in=collections_with_sections)
+            .filter(Q(data__isnull=True) | Q(data__issue__has_key="v49"))
+        ):
+            load_issue_sections(user, issue, am_issue=am_issue)
         toc_sections = ArticleTocSections(xmltree=xmltree).sections
         for item in toc_sections:
             section_title = item.get("section")
