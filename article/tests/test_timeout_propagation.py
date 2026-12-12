@@ -57,7 +57,7 @@ class ArticleCheckAvailabilityTimeoutTest(unittest.TestCase):
         availability = MagicMock()
         availability.all.return_value = []
         with patch.object(
-            Article, "urls_data", new_callable=PropertyMock, return_value=urls_data
+            Article, "get_urls_data", return_value=urls_data
         ), patch.object(Article, "is_pp_xml_valid", return_value=True), \
              patch.object(Article, "mark_as_available"), \
              patch.object(
