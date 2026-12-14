@@ -70,6 +70,32 @@ def add_error(errors, function_name, error, **kwargs):
     errors.append(error_dict)
 
 
+class FailedAttributes:
+    """
+    Nomes dos atributos de Article com erro na carga.
+
+    Os erros adicionados a `errors` depois de `start(attribute)` contam para
+    `attribute`, inclusive os de funções auxiliares e a exceção que
+    interrompe a carga.
+    """
+
+    def __init__(self, errors):
+        self.errors = errors
+        self.attribute = None
+        self.size = len(errors)
+        self._names = []
+
+    def start(self, attribute=None):
+        if len(self.errors) > self.size and self.attribute not in (None, *self._names):
+            self._names.append(self.attribute)
+        self.attribute = attribute
+        self.size = len(self.errors)
+
+    def names(self):
+        self.start()
+        return self._names
+
+
 def load_article(user, pp_xml):
     """
     Carrega um artigo a partir de XML.
@@ -100,6 +126,7 @@ def load_article(user, pp_xml):
     article = None
     messages = [f"load article {pp_xml}"]
     errors = []
+    failed = FailedAttributes(errors)
 
     # Validações iniciais
     if not user:
@@ -127,11 +154,13 @@ def load_article(user, pp_xml):
 
         messages.append(f"Pid Provider XML: {pid_v3} {sps_pkg_name}")
 
+        failed.start("journal")
         journal = get_journal(xmltree=xmltree, errors=errors)
         if not journal:
             raise ValueError(
                 f"Not found journal for pid provider xml: {pid_v3} {sps_pkg_name}"
             )
+        failed.start("issue")
         issue = get_issue(
             xmltree=xmltree,
             journal=journal,
@@ -143,6 +172,7 @@ def load_article(user, pp_xml):
                 f"Not found issue for pid provider xml: {pid_v3} {sps_pkg_name}"
             )
 
+        failed.start("article")
         # CRIAÇÃO/OBTENÇÃO DO OBJETO PRINCIPAL
         try:
             article = Article.objects.get(
@@ -167,17 +197,24 @@ def load_article(user, pp_xml):
         article.sps_pkg_name = sps_pkg_name
 
         # CAMPOS SIMPLES EXTRAÍDOS DO XML
+        failed.start("pids")
         set_pids(xmltree=xmltree, article=article, errors=errors)
+        failed.start("pub_date")
         set_date_pub(xmltree=xmltree, article=article, errors=errors)
+        failed.start("license")
         set_license(user, xmltree=xmltree, article=article, errors=errors)
+        failed.start("pages")
         set_first_last_page_elocation_id(
             xmltree=xmltree, article=article, errors=errors
         )
+        failed.start("article_type")
         article.article_type = get_or_create_article_type(
             xmltree=xmltree, user=user, errors=errors
         )
+        failed.start("peer_review_stats")
         add_peer_review_dates(xmltree=xmltree, article=article, errors=errors)
 
+        failed.start("article")
         # FOREIGN KEYS SIMPLES
         article.journal = journal
         article.issue = issue
@@ -187,72 +224,86 @@ def load_article(user, pp_xml):
             f"Saving article {article.pid_v3} {sps_pkg_name} {xml_with_pre.main_doi}"
         )
 
+        failed.start("data_availability_status")
         add_data_availability_status(
             xmltree=xmltree, errors=errors, article=article, user=user
         )
 
         # MANY-TO-MANY (requerem que o objeto esteja salvo)
+        failed.start("languages")
         article.languages.set(
             get_or_create_languages(xmltree=xmltree, user=user, errors=errors)
         )
 
+        failed.start("sections")
         article.sections.set(
             get_or_create_toc_sections(
                 xmltree=xmltree, user=user, errors=errors, issue=article.issue
             )
         )
+        failed.start("titles")
         article.titles.set(
             create_or_update_titles(
                 xmltree=xmltree, user=user, item=pid_v3, errors=errors
             )
         )
+        failed.start("abstracts")
         article.abstracts.set(
             create_or_update_abstract(
                 xmltree=xmltree, user=user, article=article, item=pid_v3, errors=errors
             )
         )
+        failed.start("keywords")
         article.keywords.set(
             create_or_update_keywords(
                 xmltree=xmltree, user=user, item=pid_v3, errors=errors
             )
         )
+        failed.start("contrib_persons")
         article.contrib_persons.all().delete()
         create_or_update_contrib_persons(
             xmltree=xmltree, article=article, user=user, item=pid_v3, errors=errors
         )
+        failed.start("contrib_collabs")
         create_or_update_contrib_collabs(
             xmltree=xmltree, article=article, user=user, item=pid_v3, errors=errors
         )
+        failed.start("fundings")
         article.fundings.set(
             get_or_create_fundings(
                 xmltree=xmltree, user=user, item=pid_v3, errors=errors
             )
         )
+        failed.start("doi")
         article.doi.set(get_or_create_doi(xmltree=xmltree, user=user, errors=errors))
 
+        failed.start("related_articles")
         add_related_articles(xmltree=xmltree, article=article, user=user, errors=errors)
 
+        failed.start("counts")
         create_or_update_article_counts(
             xmltree=xmltree, article=article, user=user, errors=errors
         )
 
+        failed.start("legacy_keys")
         try:
             article.create_legacy_keys(user)
         except Exception as e:
             # artigo gravado; falta de chaves legadas fica registrada como
             # erro do artigo (não é marcado como completo)
             add_error(errors, "create_legacy_keys", e)
+        failed.start("pids")
         if not article.pid_v2:
             raise ValueError(f"Article has no PID v2: {article.pid_v3}")
 
-        return finish(article, errors, messages)
+        return finish(article, errors, messages, failed.names())
     except Exception as e:
         add_error(errors, "load_article", e)
-        finish(article, errors, messages)
+        finish(article, errors, messages, failed.names())
         raise
 
 
-def finish(article, errors, messages):
+def finish(article, errors, messages, failed_attributes=None):
     if not article:
         return
 
@@ -261,6 +312,8 @@ def finish(article, errors, messages):
         detail["errors"] = errors
     if messages:
         detail["messages"] = messages
+    if failed_attributes:
+        detail["failed_attributes"] = failed_attributes
 
     # atualmente o nome do campo é errors, mas reusá-lo para outros detalhes
     article.errors = detail
