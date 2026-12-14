@@ -182,3 +182,21 @@ UPDATE_POLICY_TYPE = [
     ("expression-of-concern", _("Expression of Concern")),
     ("other", _("Other")),
 ]
+
+# Idiomas das páginas do site clássico, na ordem de coleta, e o prefixo do
+# arquivo ({prefixo}{página}.htm)
+CLASSIC_WEBSITE_PAGE_LANGUAGES = [
+    ("es", "Español"),
+    ("pt", "Português"),
+    ("en", "English"),
+]
+CLASSIC_WEBSITE_PAGE_FILE_PREFIX = {"es": "e", "pt": "p", "en": "i"}
+
+CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK = "ok"
+CLASSIC_WEBSITE_PAGE_FETCH_STATUS_NOT_FOUND = "not_found"
+CLASSIC_WEBSITE_PAGE_FETCH_STATUS_ERROR = "error"
+CLASSIC_WEBSITE_PAGE_FETCH_STATUS = [
+    (CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK, _("OK")),
+    (CLASSIC_WEBSITE_PAGE_FETCH_STATUS_NOT_FOUND, _("Not found")),
+    (CLASSIC_WEBSITE_PAGE_FETCH_STATUS_ERROR, _("Error")),
+]
