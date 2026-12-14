@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import logging
 import os
 import re
@@ -3570,3 +3571,140 @@ class AMJournal(BaseLegacyRecord):
         ]
     )
 
+
+
+class ClassicWebsitePageHTML(models.Model):
+    """
+    HTML de uma página do periódico no site clássico, por idioma
+    (/revistas/{acron}/{prefixo}{page_name}.htm).
+    As subclasses informam page_name e a âncora da seção na página nova.
+    """
+
+    page_name = None
+    anchor = None
+
+    scielo_journal = models.ForeignKey(
+        "journal.SciELOJournal",
+        on_delete=models.CASCADE,
+        related_name="%(class)s",
+        verbose_name=_("SciELO Journal"),
+    )
+    language = models.CharField(
+        _("Language"),
+        max_length=5,
+        choices=choices.CLASSIC_WEBSITE_PAGE_LANGUAGES,
+        null=True,
+        blank=True,
+    )
+    source_url = models.URLField(_("Source URL"), max_length=500, null=True, blank=True)
+    raw_html = models.TextField(_("Raw HTML"), null=True, blank=True)
+    extracted_html = models.TextField(_("Extracted HTML"), null=True, blank=True)
+    content_hash = models.CharField(
+        _("Content hash"), max_length=64, null=True, blank=True
+    )
+    status = models.CharField(
+        _("Status"),
+        max_length=20,
+        choices=choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS,
+        null=True,
+        blank=True,
+    )
+    http_status = models.PositiveSmallIntegerField(
+        _("HTTP status"), null=True, blank=True
+    )
+    detail = models.JSONField(_("Detail"), null=True, blank=True)
+    fetched_at = models.DateTimeField(_("Fetched at"), auto_now=True, null=True)
+
+    panels = [
+        FieldPanel("scielo_journal", read_only=True),
+        FieldPanel("language", read_only=True),
+        FieldPanel("source_url", read_only=True),
+        FieldPanel("status", read_only=True),
+        FieldPanel("http_status", read_only=True),
+        FieldPanel("fetched_at", read_only=True),
+        FieldPanel("detail", read_only=True),
+        FieldPanel("extracted_html", read_only=True),
+        FieldPanel("raw_html", read_only=True),
+    ]
+
+    class Meta:
+        abstract = True
+
+    def __str__(self):
+        return f"{self.scielo_journal} ({self.language or '-'}) {self.status or ''}".strip()
+
+    @classmethod
+    def record(
+        cls,
+        scielo_journal,
+        language,
+        source_url,
+        http_status=None,
+        raw_html=None,
+        extracted_html=None,
+    ):
+        """
+        Grava uma coleta. O HTML anterior permanece quando esta tentativa falha.
+        """
+        defaults = {
+            "source_url": source_url,
+            "http_status": http_status,
+            "detail": None,
+        }
+        if raw_html:
+            defaults.update(
+                status=choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK,
+                raw_html=raw_html,
+                extracted_html=extracted_html,
+                content_hash=hashlib.sha256(raw_html.encode("utf-8")).hexdigest(),
+            )
+        elif http_status in (404, 410):
+            defaults["status"] = choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_NOT_FOUND
+        else:
+            defaults["status"] = choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_ERROR
+        obj, _created = cls.objects.update_or_create(
+            scielo_journal=scielo_journal,
+            language=language,
+            defaults=defaults,
+        )
+        return obj
+
+    @classmethod
+    def get_extracted_html(cls, scielo_journal, language_code):
+        """
+        HTML extraído da página clássica. O idioma da página vem primeiro;
+        se ele não tiver conteúdo, segue a ordem de CLASSIC_WEBSITE_PAGE_LANGUAGES.
+        """
+        by_language = dict(
+            cls.objects.filter(
+                scielo_journal=scielo_journal,
+                status=choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK,
+            )
+            .exclude(extracted_html__isnull=True)
+            .exclude(extracted_html="")
+            .values_list("language", "extracted_html")
+        )
+        languages = [
+            (language_code or "")[:2],
+            *(code for code, _label in choices.CLASSIC_WEBSITE_PAGE_LANGUAGES),
+        ]
+        return next((by_language[code] for code in languages if code in by_language), None)
+
+
+class AuthorInstructionsHTML(ClassicWebsitePageHTML):
+    page_name = "instruc"
+    anchor = "instructions"
+
+    class Meta:
+        verbose_name = _("Author instructions HTML")
+        verbose_name_plural = _("Author instructions HTML")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["scielo_journal", "language"],
+                name="unique_author_instructions_html_journal_language",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["status"]),
+            models.Index(fields=["language"]),
+        ]
