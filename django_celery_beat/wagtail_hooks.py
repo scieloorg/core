@@ -191,6 +191,9 @@ class SolarScheduleAdmin(ModelAdmin):
 
 class TasksModelsAdminGroup(ModelAdminGroup):
     menu_label = _("Tasks")
+    # nome fixo (o padrão vem do rótulo traduzido), usado para acrescentar
+    # "Executar tarefas" a este submenu (ver tracker/wagtail_hooks.py)
+    menu_item_name = "scheduled-tasks"
     menu_icon = "cogs"
     menu_order = get_menu_order("django_celery_beat")
     items = (

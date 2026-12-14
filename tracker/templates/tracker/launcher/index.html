@@ -1,0 +1,64 @@
+{% extends "wagtailadmin/generic/base.html" %}
+{% load i18n wagtailadmin_tags %}
+
+{% block main_content %}
+    <p class="help-block help-info">
+        {% icon name="help" %}
+        {% blocktrans trimmed %}
+            Each task below only selects the items and schedules the tasks that do the work
+            (shown in grey). The scheduled tasks keep running in the background: follow them
+            in the Event Tracker. The periodic tasks keep working as before.
+        {% endblocktrans %}
+    </p>
+
+    {% for group_label, items in groups %}
+        <section class="w-mb-10">
+            <h2 class="w-h2">{{ group_label }}</h2>
+            <table class="listing">
+                <thead>
+                    <tr>
+                        <th>{% trans "Task" %}</th>
+                        <th>{% trans "Scheduled tasks" %}</th>
+                        <th>{% trans "Last runs" %}</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in items %}
+                        <tr>
+                            <td>
+                                <a href="{{ item.run_url }}"><strong>{{ item.task.label }}</strong></a>
+                                <p class="w-mt-1">{{ item.task.description }}</p>
+                                <code>{{ item.task.task_path }}</code>
+                            </td>
+                            <td>
+                                <ul class="w-text-text-meta">
+                                    {% for child in item.task.children %}<li><code>{{ child }}</code></li>{% endfor %}
+                                </ul>
+                            </td>
+                            <td>
+                                {% for run in item.runs %}
+                                    <div>
+                                        <span class="status-tag {% if run.status == 'interrupted' %}status-tag--label{% elif run.status == 'finished' or run.status == 'continued' %}primary{% endif %}">{{ run.get_status_display }}</span>
+                                        {% if run.continuation_number %}<span class="w-text-text-meta">{% blocktrans with number=run.continuation_number %}continuation {{ number }}{% endblocktrans %}</span>{% endif %}
+                                        {{ run.created|date:"SHORT_DATETIME_FORMAT" }}
+                                        {% if run.item %}· {{ run.item }}{% endif %}
+                                        {% if run.total_to_process is not None %}· {{ run.total_processed|default:0 }}/{{ run.total_to_process }}{% endif %}
+                                    </div>
+                                {% empty %}
+                                    <span class="w-text-text-meta">{% if item.tracker_urls %}{% trans "No runs yet" %}{% else %}{% trans "Not recorded in the Event Tracker" %}{% endif %}</span>
+                                {% endfor %}
+                                {% for name, url in item.tracker_urls %}
+                                    <div><a href="{{ url }}">{% blocktrans with name=name %}See all ({{ name }}){% endblocktrans %}</a></div>
+                                {% endfor %}
+                            </td>
+                            <td>
+                                <a class="button button-small" href="{{ item.run_url }}">{% icon name="play" %}{% trans "Run" %}</a>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </section>
+    {% endfor %}
+{% endblock %}
