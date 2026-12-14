@@ -113,7 +113,15 @@ def export_article_to_articlemeta(
                 response = None
                 events = []
                 data = {}
-                
+
+                # exporta somente para as coleções em que o artigo está
+                # disponível (classic)
+                if not article.classic_available([col.acron3]).exists():
+                    logging.info(
+                        f"Article {article} {col.acron3} (classic) is not available. Skipping ArticleMeta export."
+                    )
+                    continue
+
                 if not article_data:
                     events.append("building articlemeta format for article")
                     article_data = am.build(article.xmltree, external_data)
@@ -212,6 +220,45 @@ def export_article_to_articlemeta(
         )
 
 
+def export_article_to_articlemeta_in_collection(
+    user, article, collection, force_update=None, version=None
+):
+    """
+    Verifica a disponibilidade (se force_update) e exporta o artigo para
+    ArticleMeta numa única coleção. Falha numa coleção é registrada e não
+    interrompe as demais.
+
+    A verificação não é forçada: só reconsulta as URLs se os registros da
+    coleção estiverem desatualizados (Article.is_availability_outdated).
+    force_update aqui se refere à reexportação.
+    """
+    try:
+        if force_update:
+            article.check_availability(user, collection=collection)
+        if not article.classic_available([collection.acron3]).exists():
+            return
+        export_article_to_articlemeta(
+            user,
+            article=article,
+            collection_acron_list=[collection.acron3],
+            force_update=force_update,
+            version=version,
+        )
+    except Exception as e:
+        exc_type, exc_value, exc_traceback = sys.exc_info()
+        UnexpectedEvent.create(
+            action="export_article_to_articlemeta_in_collection",
+            item=f"{article} {collection.acron3}",
+            exception=e,
+            exc_traceback=exc_traceback,
+            detail={
+                "collection": collection.acron3,
+                "version": version,
+                "force_update": force_update,
+            },
+        )
+
+
 def bulk_export_articles_to_articlemeta(
     user,
     collection_acron_list=None,
@@ -278,17 +325,19 @@ def bulk_export_articles_to_articlemeta(
 
         for article in queryset.select_related("journal", "journal__official", "pp_xml").iterator():
             try:
-                if force_update:
-                    article.check_availability(user)
-                if not article.is_classic_public:
-                    continue
-                export_article_to_articlemeta(
-                    user,
-                    article=article,
-                    collection_acron_list=collection_acron_list,
-                    force_update=force_update,
-                    version=version,
-                )
+                collections = article.collections or []
+                if collection_acron_list:
+                    collections = [
+                        c for c in collections if c.acron3 in collection_acron_list
+                    ]
+                for collection in collections:
+                    export_article_to_articlemeta_in_collection(
+                        user,
+                        article,
+                        collection,
+                        force_update=force_update,
+                        version=version,
+                    )
             except Exception as e:
                 # Registra erro do article mas continua processando outros
                 exc_type, exc_value, exc_traceback = sys.exc_info()
