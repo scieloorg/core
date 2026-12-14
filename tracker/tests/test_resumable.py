@@ -142,6 +142,17 @@ class ResumptionTest(SimpleTestCase):
             resumption.continue_task()
         task.apply_async.assert_not_called()
 
+    def test_continuation_is_refused_when_only_redoing_the_same_items(self):
+        # itens refeitos (done > 0) sem mudar o checkpoint não são avanço
+        checkpoint = {"harvest": {"scl|": {"page": 1}}}
+        resumption, task_exec, task = _resumption(checkpoint=checkpoint)
+        resumption.keep("harvest", FakeSource({"scl|": {"page": 1}}).get_checkpoint)
+        resumption.step()
+        resumption.step()
+        with self.assertRaises(NotProgressingError):
+            resumption.continue_task(stopped_by="soft_time_limit")
+        task.apply_async.assert_not_called()
+
     def test_first_execution_stopped_after_the_preparation_continues(self):
         # a preparação (seleção) já é avanço: a continuação a pula
         clock = FakeClock()
@@ -238,6 +249,7 @@ class ResumptionOtherLoopsTest(SimpleTestCase):
         clock = FakeClock()
         resumption, task_exec, task = _resumption(clock=clock, continuation_number=3)
         resumption.reraise = True
+        resumption.keep("harvest", FakeSource({"scl|": {"page": 2}}).get_checkpoint)
         with self.assertRaises(MaxContinuationsError):
             with resumption.running():
                 resumption.step()
@@ -275,6 +287,16 @@ class TaskTrackerContinuationTest(TestCase):
             "continued in another execution (with errors)",
         )
 
+    def test_finish_reaching_the_end_with_item_errors_is_finished(self):
+        task_exec = TaskExecution(name="app.tasks.x", item="scl", params={})
+        task_exec.add_exception("page failed", item="page 2")
+        task_exec.finish()
+        tracker = TaskTracker.objects.get(id=task_exec.tracker_id)
+        self.assertEqual(tracker.status, tracker_choices.TASK_TRACK_STATUS_FINISHED)
+        self.assertFalse(tracker.completed)
+        self.assertEqual(tracker.detail["1_summary"]["result"], "completed with errors")
+        self.assertEqual(tracker.detail["1_summary"]["total_errors"], 1)
+
     def test_finish_with_exception_is_interrupted_even_if_continued(self):
         task_exec = TaskExecution(name="app.tasks.x", item="scl", params={})
         task_exec.finish(exception=ValueError("no"), continued=True)
@@ -287,3 +309,22 @@ class TaskTrackerContinuationTest(TestCase):
         tracker = TaskTracker.objects.get(id=task_exec.tracker_id)
         self.assertEqual(tracker.status, tracker_choices.TASK_TRACK_STATUS_STARTED)
         self.assertEqual(tracker.progress, {"checkpoint": {"pending": [1, 3]}})
+
+    def test_params_are_saved_at_the_start(self):
+        task_exec = TaskExecution(name="app.tasks.x", item="scl", params={"limit": 1})
+        tracker = TaskTracker.objects.get(id=task_exec.tracker_id)
+        self.assertEqual(tracker.detail, {"2_params": {"limit": 1}})
+
+    def test_save_progress_saves_errors_and_counters(self):
+        task_exec = TaskExecution(name="app.tasks.x", item="scl", params={"limit": 1})
+        task_exec.total_to_process = 5
+        task_exec.total_processed = 2
+        task_exec.add_exception("item failed", item="S1")
+        task_exec.save_progress({"checkpoint": {"pending": [3]}})
+        tracker = TaskTracker.objects.get(id=task_exec.tracker_id)
+        self.assertEqual(tracker.total_to_process, 5)
+        self.assertEqual(tracker.total_processed, 2)
+        self.assertEqual(tracker.detail["1_summary"]["result"], "running")
+        self.assertEqual(tracker.detail["1_summary"]["total_errors"], 1)
+        self.assertEqual(tracker.detail["2_params"], {"limit": 1})
+        self.assertEqual(tracker.detail["4_errors"][0]["item"], "S1")
