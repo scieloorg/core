@@ -12,9 +12,10 @@ import csv
 import sys
 from datetime import timedelta
 from io import StringIO
+from uuid import uuid4
 
 from django.core.files.base import ContentFile
-from django.db.models import Min
+from django.db.models import Exists, Min, OuterRef
 from django.utils import timezone
 
 from article.models import AMArticle, Article, ArticleAvailability
@@ -59,6 +60,8 @@ def select_outdated_availability(
     pub_year_list: alternativa ao intervalo, anos específicos
     (ex.: [2001, 2010, 2025]). Se informado junto com o intervalo, ambos
     os filtros se aplicam.
+    journal_acron_list: acrônimos do periódico na coleção do par (o mesmo
+    periódico pode ter acrônimos diferentes em cada coleção).
     """
     cutoff = timezone.now() - timedelta(days=days)
     params = {
@@ -68,19 +71,24 @@ def select_outdated_availability(
     }
     if collection_acron_list:
         params["collection__acron3__in"] = collection_acron_list
-    if journal_acron_list:
-        params["article__journal__scielojournal__journal_acron__in"] = (
-            journal_acron_list
-        )
     if from_pub_year:
         params["article__pub_date_year__gte"] = str(from_pub_year)
     if until_pub_year:
         params["article__pub_date_year__lte"] = str(until_pub_year)
     if pub_year_list:
         params["article__pub_date_year__in"] = [str(y) for y in pub_year_list]
+
+    qs = ArticleAvailability.objects.filter(**params)
+    if journal_acron_list:
+        matching_journal = SciELOJournal.objects.filter(
+            journal_id=OuterRef("article__journal_id"),
+            collection_id=OuterRef("collection_id"),
+            journal_acron__in=journal_acron_list,
+        )
+        qs = qs.filter(Exists(matching_journal))
+
     qs = (
-        ArticleAvailability.objects.filter(**params)
-        .values("article_id", "collection_id")
+        qs.values("article_id", "collection_id")
         .annotate(oldest=Min("updated"))
         .order_by("oldest")
     )
@@ -94,22 +102,34 @@ def recheck_availability(user, pairs, timeout=None):
     Verifica novamente (force_update) a disponibilidade de cada par
     (article_id, collection_id). Erros são registrados por
     Article.check_availability e não interrompem os demais.
+
+    Returns:
+        dict com as listas de pares efetivamente verificados ("checked"),
+        ignorados por não haver XML local utilizável ("skipped") e com
+        falha na verificação ("failed")
     """
+    result = {"checked": [], "skipped": [], "failed": []}
     collections = {c.id: c for c in Collection.objects.filter(id__in={c for _, c in pairs})}
     article = None
     for article_id, collection_id in sorted(pairs):
+        pair = (article_id, collection_id)
         try:
             if not article or article.id != article_id:
                 article = Article.objects.select_related("journal", "pp_xml").get(
                     id=article_id
                 )
-            article.check_availability(
+            if not article.is_pp_xml_valid():
+                result["skipped"].append(pair)
+                continue
+            # check_availability retorna None quando a verificação falha
+            checked = article.check_availability(
                 user,
                 force_update=True,
                 timeout=timeout,
                 collection=collections[collection_id],
             )
         except Exception as e:
+            checked = None
             exc_type, exc_value, exc_traceback = sys.exc_info()
             UnexpectedEvent.create(
                 action="article.report.unavailable_items.recheck_availability",
@@ -118,6 +138,8 @@ def recheck_availability(user, pairs, timeout=None):
                 exc_traceback=exc_traceback,
                 detail={"article_id": article_id, "collection_id": collection_id},
             )
+        result["failed" if checked is None else "checked"].append(pair)
+    return result
 
 
 def get_unavailable_items(pairs, batch_size=1000):
@@ -189,12 +211,13 @@ def generate_report(
 ):
     """
     Seleciona os pares (artigo, coleção) verificados há mais de ``days``
-    dias, reverifica-os e grava o relatório das URLs indisponíveis em
-    ReportCSV.
+    dias, reverifica-os e grava em ReportCSV o relatório das URLs
+    indisponíveis dos pares efetivamente verificados nesta execução.
 
     Returns:
-        dict com totais (pares verificados, itens indisponíveis) e id do
-        ReportCSV (None se não houve itens a verificar)
+        dict com totais (pares selecionados, verificados, ignorados, com
+        falha e itens indisponíveis) e id do ReportCSV (None se não houve
+        pares a verificar)
     """
     pairs = select_outdated_availability(
         days,
@@ -206,11 +229,20 @@ def generate_report(
         limit=limit,
     )
     if not pairs:
-        return {"checked": 0, "unavailable": 0, "report_id": None}
+        return {
+            "selected": 0,
+            "checked": 0,
+            "skipped": 0,
+            "failed": 0,
+            "unavailable": 0,
+            "report_id": None,
+        }
 
-    recheck_availability(user, pairs, timeout=timeout)
+    rechecked = recheck_availability(user, pairs, timeout=timeout)
+    totals = {"selected": len(pairs)}
+    totals.update({key: len(value) for key, value in rechecked.items()})
 
-    rows = list(get_unavailable_items(pairs))
+    rows = list(get_unavailable_items(rechecked["checked"]))
     columns = UNAVAILABLE_ITEMS_COLUMNS
     params = {
         "days": days,
@@ -225,9 +257,11 @@ def generate_report(
     report = ReportCSV.create_or_update(
         journal=None,
         publication_year=None,
-        title=f"Unavailable articles {timezone.now():%Y-%m-%d %H%M} ({days}+ days)",
-        columns={"columns": columns, "params": params, "checked": len(pairs)},
+        # identificador único por execução: o título também compõe o caminho
+        # do arquivo (limitado a 100 caracteres)
+        title=f"Unavailable articles {timezone.now():%Y%m%d %H%M} {uuid4().hex[:6]}",
+        columns={"columns": columns, "params": params, **totals},
         csv_data=ContentFile(build_csv(rows, columns).encode("utf-8")),
         user=user,
     )
-    return {"checked": len(pairs), "unavailable": len(rows), "report_id": report.id}
+    return {**totals, "unavailable": len(rows), "report_id": report.id}
