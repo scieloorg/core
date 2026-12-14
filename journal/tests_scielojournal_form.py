@@ -60,7 +60,7 @@ class SciELOJournalFormTestCase(TestCase):
     def test_journal_history_is_required(self):
         form = self.form(**{"journal_history-TOTAL_FORMS": "0"})
         self.assertFalse(form.is_valid())
-        self.assertTrue(form.non_field_errors())
+        self.assertTrue(form.formsets["journal_history"].non_form_errors())
         form = self.form(**{"journal_history-0-DELETE": "1"})
         self.assertFalse(form.is_valid())
 
@@ -69,7 +69,23 @@ class SciELOJournalFormTestCase(TestCase):
             journal=self.other, collection=self.arg, journal_acron="rbsp"
         )
         self.assertTrue(self.form().is_valid())
-        self.assertIn("journal_acron", self.form(collection=self.arg).errors)
+        form = self.form(collection=self.arg)
+        self.assertFalse(form.is_valid())
+        self.assertIn(
+            "This acronym is already used in this collection.",
+            form.non_field_errors(),
+        )
+
+    def test_duplicated_issn_in_same_collection(self):
+        SciELOJournal.objects.create(
+            journal=self.other, collection=self.scl, issn_scielo="0000-0002"
+        )
+        form = self.form(acron="outro")
+        self.assertFalse(form.is_valid())
+        self.assertIn(
+            "This ISSN is already registered in this collection.",
+            form.non_field_errors(),
+        )
 
     def test_edit_keeps_issn_and_own_acron(self):
         obj = SciELOJournal.objects.create(
@@ -97,3 +113,43 @@ class SciELOJournalFormTestCase(TestCase):
         self.assertEqual("0000-0002", data["issn_scielo"])
         self.assertEqual("rbsp", data["suggested_acron"])
         self.assertTrue(data["message"])
+
+
+class ResolveDuplicatedAcronIssnMigrationTestCase(TestCase):
+    def test_keeps_value_in_oldest_record_with_journal(self):
+        from importlib import import_module
+
+        from django.apps import apps
+        from django.db import connection
+
+        migration = import_module(
+            "journal.migrations.0062_scielojournal_resolve_duplicated_acron_issn"
+        )
+        user = User.objects.create_user(username="u", password="x")
+        scl = Collection.objects.create(creator=user, acron3="scl")
+        journal = Journal.objects.create(creator=user, title="J")
+        no_journal, with_journal, newer = [
+            SciELOJournal(collection=scl, journal=j, journal_acron="abc", issn_scielo="")
+            for j in (None, journal, journal)
+        ]
+        # contorna as constraints para simular os dados existentes
+        with connection.cursor() as cursor:
+            for name in (
+                "unique_scielojournal_collection_journal_acron",
+                "unique_scielojournal_collection_issn_scielo",
+            ):
+                cursor.execute(
+                    f"ALTER TABLE journal_scielojournal DROP CONSTRAINT {name}"
+                )
+        for obj in (no_journal, with_journal, newer):
+            obj.save()
+
+        migration.resolve_duplicates(apps, None)
+
+        values = dict(
+            SciELOJournal.objects.values_list("id", "journal_acron")
+        )
+        self.assertEqual(
+            {no_journal.id: None, with_journal.id: "abc", newer.id: None}, values
+        )
+        self.assertFalse(SciELOJournal.objects.filter(issn_scielo="").exists())

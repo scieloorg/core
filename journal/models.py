@@ -2179,6 +2179,22 @@ class SciELOJournal(CommonControlField, ClusterableModel, SocialNetwork):
                 ]
             ),
         ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["collection", "journal_acron"],
+                name="unique_scielojournal_collection_journal_acron",
+                violation_error_message=_(
+                    "This acronym is already used in this collection."
+                ),
+            ),
+            models.UniqueConstraint(
+                fields=["collection", "issn_scielo"],
+                name="unique_scielojournal_collection_issn_scielo",
+                violation_error_message=_(
+                    "This ISSN is already registered in this collection."
+                ),
+            ),
+        ]
 
     def __unicode__(self):
         return f"{self.collection} {self.journal_acron or self.issn_scielo}"
@@ -2197,9 +2213,7 @@ class SciELOJournal(CommonControlField, ClusterableModel, SocialNetwork):
     ]
 
     panels_journal_history = [
-        InlinePanel(
-            "journal_history", label=_("Journal History")
-        ),
+        InlinePanel("journal_history", label=_("Journal History"), min_num=1),
     ]
 
     edit_handler = TabbedInterface(
