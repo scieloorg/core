@@ -586,3 +586,29 @@ class TaskCompleteIssueLegacyKeysTest(LegacyKeysFlagsTestMixin, TestCase):
             ["nw2"],
             list(self.issue.legacy_issue.values_list("collection__acron3", flat=True)),
         )
+
+    def test_task_counts_conflicts_without_errors(self):
+        from issue.tasks import task_complete_issue_legacy_keys
+
+        collection = self.add_collection("new", "1516-635X", platform_status="new")
+        other = Issue.create(
+            user=self.user, journal=self.journal, number="3", volume="52",
+            season=None, year="2018", month=None, supplement=None,
+        )
+        self.issue.issue_pid_suffix = "0002"
+        self.issue.save()
+        AMIssue.objects.create(
+            pid="1516-635X20180002",
+            collection=collection, creator=self.user, new_record=other,
+        )
+
+        with patch("issue.tasks.UnexpectedEvent.create") as create_event:
+            stats = task_complete_issue_legacy_keys.run(
+                user_id=self.user.id, year=self.issue.year
+            )
+
+        self.assertEqual(1, stats["conflicts"])
+        self.assertEqual(0, stats["errors"])
+        self.assertIsInstance(
+            create_event.call_args.kwargs["exception"], IssueLegacyKeyConflictError
+        )

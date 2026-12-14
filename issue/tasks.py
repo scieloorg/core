@@ -10,6 +10,7 @@ from collection.models import Collection
 from issue import controller
 from issue.articlemeta.loader import harvest_issue_identifiers, harvest_and_load_issue
 from issue.articlemeta.loader import create_issue_from_am_issue, load_issue_sections, load_issue_titles, load_bibliographic_strips, get_issue_data_from_am_issue
+from issue.exceptions import IssueLegacyKeyConflictError
 from issue.models import AMIssue, Issue
 from tracker.models import UnexpectedEvent
 
@@ -651,25 +652,16 @@ def task_complete_issue_legacy_keys(
             result = issue.complete_legacy_keys(
                 user, collection_acron_list=collection_acron_list
             )
-            for key in ("linked", "created", "not_found", "conflicts"):
-                stats[key] += len(result[key])
+            for key, items in result.items():
+                stats[key] += len(items)
             if result["conflicts"]:
-                UnexpectedEvent.create(
-                    exception=ValueError(f"{issue} legacy key conflicts"),
-                    item=f"issue:{issue.id}",
-                    action="issue.tasks.task_complete_issue_legacy_keys",
-                    detail={
-                        "issue_id": issue.id,
-                        "issue": str(issue),
-                        "conflicts": result["conflicts"],
-                    },
-                )
+                raise IssueLegacyKeyConflictError(issue, result["conflicts"])
         except Exception as e:
-            stats["errors"] += 1
-            exc_type, exc_value, exc_traceback = sys.exc_info()
+            if not isinstance(e, IssueLegacyKeyConflictError):
+                stats["errors"] += 1
             UnexpectedEvent.create(
                 exception=e,
-                exc_traceback=exc_traceback,
+                exc_traceback=sys.exc_info()[2],
                 item=f"issue:{issue.id}",
                 action="issue.tasks.task_complete_issue_legacy_keys",
                 detail={"issue_id": issue.id, "issue": str(issue)},

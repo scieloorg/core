@@ -268,68 +268,24 @@ class Issue(CommonControlField, ClusterableModel):
         Nos demais fluxos (exportação), AMIssue deve ser apenas consultado
         (get_legacy_keys).
 
-        Cria somente para as coleções com platform_status em
-        platform_status_list (default: PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE;
-        as demais recebem AMIssue pela importação do ArticleMeta) e em que o
-        Issue ainda não tem AMIssue. O AMIssue criado tem
-        allow_import_from_am=False (a importação do ArticleMeta não altera
-        seus dados) e allow_export_to_am=True.
-
-        Nunca altera AMIssue já existente: se (collection, pid) já está
-        registrado sem Issue, apenas o vincula a este Issue.
+        Equivale a complete_legacy_keys restrito às coleções com
+        platform_status em platform_status_list (default:
+        PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE; as demais recebem
+        AMIssue pela importação do ArticleMeta).
 
         Raises:
             IssueLegacyKeyConflictError: (collection, pid) já pertence a outro
                 Issue (as chaves sem conflito são criadas)
         """
-        if not self.journal:
-            raise ValueError(f"{self} has no journal")
-        if not self.issue_pid_suffix:
-            self.issue_pid_suffix = self.generate_issue_pid_suffix()
-            self.save()
-
-        existing_collection_ids = set(
-            self.legacy_issue.values_list("collection_id", flat=True)
-        )
-        conflicts = []
-        for sj in self.journal.scielojournal_set.select_related("collection").filter(
-            collection__platform_status__in=(
+        result = self.complete_legacy_keys(
+            user,
+            platform_status_list=(
                 platform_status_list or PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE
-            )
-        ).exclude(
-            collection__in=existing_collection_ids
-        ).exclude(
-            collection__isnull=True
-        ).exclude(
-            issn_scielo__isnull=True
-        ):
-            collection = sj.collection
-            pid = self.build_issue_pid(journal_pid=sj.pid)
-            try:
-                am_issue = AMIssue.get(pid=pid, collection=collection)
-            except AMIssue.DoesNotExist:
-                AMIssue.create(
-                    pid,
-                    collection,
-                    user=user,
-                    new_record=self,
-                    allow_import_from_am=False,
-                    allow_export_to_am=True,
-                )
-                continue
-
-            if am_issue.new_record_id is None:
-                self.add_am_issue(user, am_issue)
-            elif am_issue.new_record_id != self.id:
-                conflicts.append(
-                    {
-                        "collection": collection.acron3,
-                        "pid": pid,
-                        "issue_id": am_issue.new_record_id,
-                    }
-                )
-        if conflicts:
-            raise IssueLegacyKeyConflictError(self, conflicts)
+            ),
+        )
+        if result["conflicts"]:
+            raise IssueLegacyKeyConflictError(self, result["conflicts"])
+        return result
 
     def _matches_am_issue_data(self, am_issue):
         """
@@ -383,7 +339,9 @@ class Issue(CommonControlField, ClusterableModel):
                 return am_issue
         return None
 
-    def complete_legacy_keys(self, user, collection_acron_list=None):
+    def complete_legacy_keys(
+        self, user, collection_acron_list=None, platform_status_list=None
+    ):
         """
         Completa as chaves legadas (AMIssue) do Issue nas coleções do
         periódico em que o Issue ainda não tem AMIssue:
@@ -391,13 +349,16 @@ class Issue(CommonControlField, ClusterableModel):
         - AMIssue existente sem Issue (ver find_am_issue): vincula ao Issue,
           sem alterar seus dados e flags
         - AMIssue existente de outro Issue: conflito, não altera
-        - AMIssue inexistente e coleção com platform_status="new": cria
-          AMIssue com allow_import_from_am=False e allow_export_to_am=True
-        - AMIssue inexistente nas demais coleções: não cria (deve vir da
-          importação do ArticleMeta)
+        - AMIssue inexistente: cria AMIssue com allow_import_from_am=False e
+          allow_export_to_am=True, se a coleção pode ter chaves criadas no
+          core (ver platform_status_list); nas demais, deve vir da importação
+          do ArticleMeta
 
         Args:
             collection_acron_list: restringe às coleções informadas (opcional)
+            platform_status_list: restringe às coleções com estes
+                platform_status e cria AMIssue em todas elas. Sem ele, percorre
+                todas as coleções e cria somente nas de platform_status="new"
 
         Returns:
             dict: listas de {"collection", "pid", ...} em linked, created,
@@ -409,21 +370,23 @@ class Issue(CommonControlField, ClusterableModel):
             self.issue_pid_suffix = self.generate_issue_pid_suffix()
             self.save()
 
+        create_in = platform_status_list or ("new",)
         result = {"linked": [], "created": [], "not_found": [], "conflicts": []}
 
-        existing_collection_ids = set(
-            self.legacy_issue.values_list("collection_id", flat=True)
-        )
         scielo_journals = (
             self.journal.scielojournal_set.select_related("collection")
             .exclude(collection__isnull=True)
-            .exclude(collection__in=existing_collection_ids)
+            .exclude(collection__in=self.legacy_issue.values("collection_id"))
             .exclude(issn_scielo__isnull=True)
             .exclude(issn_scielo="")
         )
         if collection_acron_list:
             scielo_journals = scielo_journals.filter(
                 collection__acron3__in=collection_acron_list
+            )
+        if platform_status_list:
+            scielo_journals = scielo_journals.filter(
+                collection__platform_status__in=platform_status_list
             )
 
         for sj in scielo_journals:
@@ -441,7 +404,7 @@ class Issue(CommonControlField, ClusterableModel):
 
             pid = self.build_issue_pid(journal_pid=sj.pid)
             item = {"collection": collection.acron3, "pid": pid}
-            if collection.platform_status == "new":
+            if collection.platform_status in create_in:
                 AMIssue.create(
                     pid,
                     collection,
