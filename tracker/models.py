@@ -348,14 +348,17 @@ class TaskTracker(BaseEvent):
         obj.save()
         return obj
 
-    def update_progress(self, progress):
-        """Grava o progresso (checkpoint) sem terminar a execução."""
-        try:
-            json.dumps(progress)
-        except Exception:
-            progress = _jsonable(progress)
-        self.progress = progress
-        self.save(update_fields=["progress", "updated"])
+    def update_progress(self, progress, detail=None):
+        """
+        Grava o progresso (checkpoint), o parcial de ``detail`` e os totais
+        sem terminar a execução.
+        """
+        update_fields = ["progress", "total_to_process", "total_processed", "updated"]
+        self.progress = _jsonable(progress)
+        if detail is not None:
+            self.detail = _jsonable(detail)
+            update_fields.append("detail")
+        self.save(update_fields=update_fields)
 
     def finish(
         self,
@@ -368,15 +371,20 @@ class TaskTracker(BaseEvent):
         continued=False,
         progress=None,
     ):
+        """
+        Termina a execução. O status diz como ela terminou: "interrupted" se
+        houve ``exception`` ou ``exc_traceback``; senão "continued" (se
+        ``continued``) ou "finished", mesmo com erros de itens.
+        ``completed`` diz se terminou sem erros.
+        """
         detail = detail or {}
+        interrupted = bool(exception or exc_traceback)
         if exception:
             logging.exception(exception)
             detail["exception_message"] = str(exception)
             detail["exception_type"] = str(type(exception))
-            completed = False
         if exc_traceback:
             detail["traceback"] = "".join(traceback.format_tb(exc_traceback)).splitlines()
-            completed = False
         if message_type:
             detail["message_type"] = message_type
         if message:
@@ -388,14 +396,15 @@ class TaskTracker(BaseEvent):
 
         if detail:
             self.detail = detail
-        if continued and completed:
+        if interrupted:
+            status = choices.TASK_TRACK_STATUS_INTERRUPTED
+            completed = False
+        elif continued:
             # parou de forma controlada; o resultado fica na continuação
             status = choices.TASK_TRACK_STATUS_CONTINUED
             completed = False
-        elif completed:
-            status = choices.TASK_TRACK_STATUS_FINISHED
         else:
-            status = choices.TASK_TRACK_STATUS_INTERRUPTED
+            status = choices.TASK_TRACK_STATUS_FINISHED
         if progress is not None:
             try:
                 json.dumps(progress)
