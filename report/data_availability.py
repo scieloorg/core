@@ -3,7 +3,7 @@ from django.utils.translation import gettext_lazy as _
 
 from article import choices
 from article.models import Article
-from journal.models import Journal, SciELOJournal
+from journal.models import Journal, SciELOJournal, Subject
 
 GROUP_BY_ISSUE_YEAR = "issue_year"
 GROUP_BY_PUB_YEAR = "pub_year"
@@ -23,14 +23,32 @@ def status_columns():
     return list(choices.DATA_AVAILABILITY_STATUS)
 
 
-def filter_articles(collection=None, journal=None, year_from=None, year_to=None):
+def _journal_has_subject(subject, journal_ref="journal_id"):
+    """
+    Condição: o periódico tem a área temática (Journal.subject).
+    Exists evita contagem duplicada de periódicos com mais de uma área.
+    """
+    return Exists(
+        Journal.subject.through.objects.filter(
+            journal_id=OuterRef(journal_ref),
+            subject=subject,
+        )
+    )
+
+
+def filter_articles(
+    collection=None, journal=None, year_from=None, year_to=None, subject=None
+):
     """
     Artigos considerados no relatório.
 
     year_from / year_to referem-se ao ano de publicação online (pub_date_year),
     independente do ano do fascículo.
+    subject: área temática do periódico (Journal.subject).
     """
     qs = Article.objects.exclude(data_status__in=choices.DATA_STATUS_EXCLUSION_LIST)
+    if subject:
+        qs = qs.filter(_journal_has_subject(subject))
     if collection:
         # Exists evita contagem duplicada de periódicos em mais de uma coleção
         qs = qs.filter(
@@ -50,8 +68,20 @@ def filter_articles(collection=None, journal=None, year_from=None, year_to=None)
     return qs
 
 
-def journals_for(collection=None):
+def subjects():
+    """Áreas temáticas atribuídas a algum periódico."""
+    return (
+        Subject.objects.filter(
+            Exists(Journal.subject.through.objects.filter(subject_id=OuterRef("pk")))
+        )
+        .order_by("value", "code")
+    )
+
+
+def journals_for(collection=None, subject=None):
     journals = Journal.objects.all()
+    if subject:
+        journals = journals.filter(_journal_has_subject(subject, journal_ref="pk"))
     if collection:
         journals = journals.filter(
             Exists(
@@ -64,10 +94,10 @@ def journals_for(collection=None):
     return journals.order_by("title")
 
 
-def pub_years_for(collection=None, journal=None):
+def pub_years_for(collection=None, journal=None, subject=None):
     """Anos de publicação online disponíveis, em ordem decrescente."""
     return list(
-        filter_articles(collection=collection, journal=journal)
+        filter_articles(collection=collection, journal=journal, subject=subject)
         .filter(pub_date_year__regex=r"^\d{4}$")
         .order_by("-pub_date_year")
         .values_list("pub_date_year", flat=True)
@@ -75,13 +105,17 @@ def pub_years_for(collection=None, journal=None):
     )
 
 
-def filter_options(collection=None, journal=None):
-    """Opções dependentes: coleção -> periódicos; coleção + periódico -> anos."""
+def filter_options(collection=None, journal=None, subject=None):
+    """
+    Opções dependentes: coleção + área temática -> periódicos;
+    coleção + área temática + periódico -> anos.
+    """
     return {
         "journals": [
-            {"id": item.pk, "label": str(item)} for item in journals_for(collection)
+            {"id": item.pk, "label": str(item)}
+            for item in journals_for(collection, subject)
         ],
-        "years": pub_years_for(collection, journal),
+        "years": pub_years_for(collection, journal, subject),
     }
 
 

@@ -18,6 +18,14 @@
         {% endfor %}
       </select>
     </label>
+    <label>{{ form.subject.label }}
+      <select name="subject" id="filter-subject">
+        <option value="">{% translate "All" %}</option>
+        {% for item in subjects %}
+          <option value="{{ item.pk }}"{% if filters.subject and item.pk == filters.subject.pk %} selected{% endif %}>{{ item.value|default:item.code }}</option>
+        {% endfor %}
+      </select>
+    </label>
     <label>{{ form.journal.label }}
       <select name="journal" id="filter-journal">
         <option value="">{% translate "All" %}</option>
@@ -105,10 +113,12 @@
 
 {% block extra_js %}
 <script>
-  // filtros em cascata: coleção -> periódicos; coleção + periódico -> anos
+  // filtros em cascata: coleção + área temática -> periódicos;
+  // coleção + área temática + periódico -> anos
   (function () {
     var form = document.getElementById("report-filters");
     var collection = document.getElementById("filter-collection");
+    var subject = document.getElementById("filter-subject");
     var journal = document.getElementById("filter-journal");
     var yearFrom = document.getElementById("filter-year-from");
     var yearTo = document.getElementById("filter-year-to");
@@ -132,6 +142,7 @@
     function updateOptions(reloadJournals) {
       var params = new URLSearchParams();
       if (collection.value) params.set("collection", collection.value);
+      if (subject.value) params.set("subject", subject.value);
       if (journal.value) params.set("journal", journal.value);
       form.setAttribute("aria-busy", "true");
       return fetch(form.dataset.optionsUrl + "?" + params.toString())
@@ -142,7 +153,7 @@
               return { value: item.id, label: item.label };
             }));
             if (!kept) {
-              // periódico selecionado não pertence à coleção: recalcula anos
+              // periódico selecionado fora da coleção/área: recalcula anos
               return updateOptions(false);
             }
           }
@@ -154,6 +165,7 @@
     }
 
     collection.addEventListener("change", function () { updateOptions(true); });
+    subject.addEventListener("change", function () { updateOptions(true); });
     journal.addEventListener("change", function () { updateOptions(false); });
   })();
 </script>
