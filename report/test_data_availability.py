@@ -8,7 +8,7 @@ from article import choices
 from article.models import Article
 from collection.models import Collection
 from issue.models import Issue
-from journal.models import Journal, SciELOJournal
+from journal.models import Journal, SciELOJournal, Subject
 from report import data_availability
 from report.forms import DataAvailabilityFilterForm
 from report.views import PUBLIC_REPORTS
@@ -26,6 +26,12 @@ class DataAvailabilityDataMixin:
         3. data-available, fascículo 2024, online 2023, periódico Y (coleção scl)
         4. not-processed,  fascículo 2024, online 2024, periódico Z (coleção arg)
         5. data-available, fascículo 2024, online 2024, periódico Z, DELETED (ignorado)
+
+    Áreas temáticas (Journal.subject):
+        X: Health Sciences e Biological Sciences
+        Y: Health Sciences
+        Z: nenhuma
+        Engineering: sem periódico
     """
 
     @classmethod
@@ -48,6 +54,17 @@ class DataAvailabilityDataMixin:
                     journal_acron=journal.title[-1].lower(),
                     creator=cls.user,
                 )
+        cls.health = Subject.objects.create(
+            code="Health Sciences", value="Health Sciences", creator=cls.user
+        )
+        cls.biological = Subject.objects.create(
+            code="Biological Sciences", value="Biological Sciences", creator=cls.user
+        )
+        cls.engineering = Subject.objects.create(
+            code="Engineering", value="Engineering", creator=cls.user
+        )
+        cls.journal_x.subject.add(cls.health, cls.biological)
+        cls.journal_y.subject.add(cls.health)
         cls.issue_2023 = Issue.objects.create(year="2023", creator=cls.user)
         cls.issue_2024 = Issue.objects.create(year="2024", creator=cls.user)
 
@@ -167,6 +184,27 @@ class BuildReportTest(DataAvailabilityDataMixin, TestCase):
         )
         self.assertEqual(1, report["totals"]["total"])
 
+    def test_subject(self):
+        report = data_availability.build_report(
+            data_availability.filter_articles(subject=self.health)
+        )
+        # X tem duas áreas, mas cada artigo é contado uma vez
+        self.assertEqual(3, report["totals"]["total"])
+
+    def test_subject_and_collection(self):
+        report = data_availability.build_report(
+            data_availability.filter_articles(
+                collection=self.col_arg, subject=self.biological
+            )
+        )
+        self.assertEqual(2, report["totals"]["total"])
+
+    def test_subject_without_journals(self):
+        report = data_availability.build_report(
+            data_availability.filter_articles(subject=self.engineering)
+        )
+        self.assertEqual(0, report["totals"]["total"])
+
     def test_pub_year_range_is_independent_of_issue_year(self):
         report = data_availability.build_report(
             data_availability.filter_articles(year_from="2023", year_to="2023")
@@ -196,6 +234,39 @@ class FilterOptionsTest(DataAvailabilityDataMixin, TestCase):
             [j.title for j in data_availability.journals_for(self.col_arg)],
         )
 
+    def test_journals_by_subject(self):
+        self.assertEqual(
+            ["Journal X", "Journal Y"],
+            [j.title for j in data_availability.journals_for(subject=self.health)],
+        )
+        self.assertEqual(
+            ["Journal X"],
+            [
+                j.title
+                for j in data_availability.journals_for(
+                    self.col_arg, subject=self.health
+                )
+            ],
+        )
+
+    def test_subjects_only_with_journals(self):
+        self.assertEqual(
+            [self.biological, self.health], list(data_availability.subjects())
+        )
+
+    def test_pub_years_by_subject(self):
+        self.assertEqual(
+            ["2023", "2022"],
+            data_availability.pub_years_for(self.col_scl, subject=self.health),
+        )
+        self.assertEqual(
+            ["2023"],
+            data_availability.pub_years_for(
+                journal=self.journal_y, subject=self.health
+            ),
+        )
+        self.assertEqual([], data_availability.pub_years_for(subject=self.engineering))
+
     def test_pub_years(self):
         self.assertEqual(["2024", "2023", "2022"], data_availability.pub_years_for())
         self.assertEqual(
@@ -223,6 +294,7 @@ class DataAvailabilityFilterFormTest(DataAvailabilityDataMixin, TestCase):
         filters = DataAvailabilityFilterForm(
             {
                 "collection": self.col_scl.pk,
+                "subject": self.health.pk,
                 "journal": self.journal_x.pk,
                 "year_from": "2022",
                 "year_to": "2023",
@@ -230,6 +302,7 @@ class DataAvailabilityFilterFormTest(DataAvailabilityDataMixin, TestCase):
             }
         ).filters()
         self.assertEqual(self.col_scl, filters["collection"])
+        self.assertEqual(self.health, filters["subject"])
         self.assertEqual(self.journal_x, filters["journal"])
         self.assertEqual("2022", filters["year_from"])
         self.assertEqual(data_availability.GROUP_BY_PUB_YEAR, filters["group_by"])
@@ -238,12 +311,14 @@ class DataAvailabilityFilterFormTest(DataAvailabilityDataMixin, TestCase):
         filters = DataAvailabilityFilterForm(
             {
                 "collection": self.col_scl.pk,
+                "subject": "abc",
                 "journal": "abc",
                 "year_from": "20x",
                 "group_by": "x",
             }
         ).filters()
         self.assertEqual(self.col_scl, filters["collection"])
+        self.assertIsNone(filters["subject"])
         self.assertIsNone(filters["journal"])
         self.assertIsNone(filters["year_from"])
         self.assertEqual(data_availability.GROUP_BY_ISSUE_YEAR, filters["group_by"])
@@ -276,6 +351,24 @@ class DataAvailabilityViewTest(DataAvailabilityDataMixin, TestCase):
             ["Journal X", "Journal Y"], [j.title for j in response.context["journals"]]
         )
         self.assertEqual(["2023", "2022"], response.context["years"])
+
+    def test_subject_filter(self):
+        response = self.client.get(self.url(), {"subject": self.biological.pk})
+        self.assertEqual(2, response.context["report"]["totals"]["total"])
+        self.assertEqual(
+            ["Journal X"], [j.title for j in response.context["journals"]]
+        )
+        self.assertContains(
+            response, f'<option value="{self.biological.pk}" selected>'
+        )
+        self.assertNotContains(response, "Engineering")
+
+    def test_csv_with_subject(self):
+        response = self.client.get(
+            self.url(), {"subject": self.health.pk, "format": "csv"}
+        )
+        lines = response.content.decode().strip().splitlines()
+        self.assertTrue(lines[-1].startswith("total;3;"))
 
     def test_invalid_params(self):
         response = self.client.get(
@@ -328,6 +421,13 @@ class DataAvailabilityOptionsViewTest(DataAvailabilityDataMixin, TestCase):
             ["Journal X", "Journal Y"], [j["label"] for j in data["journals"]]
         )
         self.assertEqual(["2023"], data["years"])
+
+    def test_subject(self):
+        data = self.client.get(
+            self.url(), {"collection": self.col_arg.pk, "subject": self.health.pk}
+        ).json()
+        self.assertEqual(["Journal X"], [j["label"] for j in data["journals"]])
+        self.assertEqual(["2023", "2022"], data["years"])
 
 
 class ReportIndexViewTest(TestCase):

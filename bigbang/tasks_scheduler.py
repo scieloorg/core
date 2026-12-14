@@ -100,11 +100,13 @@ def schedule_tasks(username):
     schedule_task_dispatch_articles(username, enabled)
     schedule_task_export_articles_to_articlemeta(username, enabled)
     schedule_task_fix_article_status(username, enabled)
+    schedule_task_recheck_article_availability(username, enabled)
 
     # Tarefas de issue
     schedule_export_issue_to_articlemeta(username, enabled)
     schedule_export_issues_to_articlemeta(username, enabled)
     schedule_load_issue_from_articlemeta(username, enabled)
+    schedule_complete_issue_legacy_keys(username, enabled)
 
     # Tarefas de journal
     schedule_export_journal_to_articlemeta(username, enabled)
@@ -182,6 +184,7 @@ def schedule_task_dispatch_articles(username, enabled=False):
             article_source_status_list=None,
             proc_status_list=None,
             data_status_list=None,
+            timeout=None,
         ),
         description=_(
             "Dispatch pending articles: article_source -> pid_provider -> "
@@ -223,6 +226,36 @@ def schedule_task_export_articles_to_articlemeta(username, enabled=False):
         day_of_week="*",
         hour="23",
         minute="1",
+    )
+
+
+def schedule_task_recheck_article_availability(username, enabled=False):
+    """
+    Agenda a reverificação da disponibilidade dos artigos verificados há
+    mais de ``days`` dias, com relatório (ReportCSV) dos itens indisponíveis.
+    """
+    schedule_task(
+        task="article.tasks.task_recheck_article_availability",
+        name="article.tasks.task_recheck_article_availability",
+        kwargs=dict(
+            username=username,
+            user_id=None,
+            days=30,
+            collection_acron_list=None,
+            journal_acron_list=None,
+            from_pub_year=None,
+            until_pub_year=None,
+            pub_year_list=None,
+            limit=None,
+            timeout=None,
+        ),
+        description=_("Recheck article availability and report unavailable items"),
+        priority=5,
+        enabled=enabled,
+        run_once=False,
+        day_of_week="*",
+        hour="2",
+        minute="0",
     )
 
 
@@ -476,6 +509,30 @@ def schedule_load_issue_from_articlemeta(username, enabled=False):
         run_once=False,
         day_of_week="*",
         hour="8",
+        minute="1",
+    )
+
+
+def schedule_complete_issue_legacy_keys(username, enabled=False):
+    """
+    Agenda a tarefa de completar em lote os AMIssue dos Issue que não têm
+    AMIssue em alguma das coleções do periódico
+    """
+    schedule_task(
+        task="task_complete_issue_legacy_keys",
+        name="task_complete_issue_legacy_keys",
+        kwargs=dict(
+            user_id=None,
+            username=username,
+            collection_acron_list=[],
+            year=None,
+        ),
+        description=_("Complete legacy keys (AMIssue) of issues in batch"),
+        priority=TASK_PRIORITY,
+        enabled=enabled,
+        run_once=False,
+        day_of_week="*",
+        hour="9",
         minute="1",
     )
 

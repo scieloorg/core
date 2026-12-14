@@ -220,10 +220,12 @@ def fetch_and_process_journal_logo(
             except Exception:
                 pass
         
-        logo_filename = f"{journal_acron}_logo{correct_ext}"
+        # O acrônimo se repete entre coleções; a imagem precisa ser única por coleção.
+        logo_title = f"{collection.acron3}_{journal_acron}"
+        logo_filename = f"{logo_title}_logo{correct_ext}"
 
         img_wagtail, created = Image.objects.get_or_create(
-            title=journal_acron,
+            title=logo_title,
             defaults={
                 "file": ContentFile(img_bytes.read(), name=logo_filename),
             },
