@@ -510,6 +510,26 @@ CELERY_TASK_TIME_LIMIT = env.int('CELERY_TASK_TIME_LIMIT', default=36000)
 # Deve ser MENOR que o hard time limit.
 CELERY_TASK_SOFT_TIME_LIMIT = env.int('CELERY_TASK_SOFT_TIME_LIMIT', default=3600)
 
+# Retomada das tasks longas (tracker.execution.resumable)
+# Tasks longas, como a coleta de artigos (article.tasks.task_harvest_articles),
+# trabalham com um orçamento de tempo: ao passar dele, param entre dois passos
+# (ex.: duas páginas da fonte), gravam o ponto de parada (checkpoint) e
+# agendam a continuação em outra execução, ligada a esta.
+# - RESUMABLE_TASK_TIME_BUDGET: orçamento de cada execução (segundos); deve
+#   ser menor que o soft time limit, com folga para o passo em curso
+# - RESUMABLE_TASK_SOFT_TIME_LIMIT / RESUMABLE_TASK_TIME_LIMIT: limites
+#   próprios dessas tasks (soft < hard), no lugar dos globais acima; o
+#   SoftTimeLimitExceeded também gera continuação
+# - RESUMABLE_TASK_MAX_CONTINUATIONS: máximo de continuações encadeadas
+# - RESUMABLE_TASK_PROGRESS_INTERVAL: a cada quantos passos o checkpoint é
+#   gravado (também a cada 60 s), para não perder o progresso se o worker
+#   morrer
+RESUMABLE_TASK_TIME_BUDGET = env.int('RESUMABLE_TASK_TIME_BUDGET', default=3000)
+RESUMABLE_TASK_SOFT_TIME_LIMIT = env.int('RESUMABLE_TASK_SOFT_TIME_LIMIT', default=3600)
+RESUMABLE_TASK_TIME_LIMIT = env.int('RESUMABLE_TASK_TIME_LIMIT', default=4200)
+RESUMABLE_TASK_MAX_CONTINUATIONS = env.int('RESUMABLE_TASK_MAX_CONTINUATIONS', default=100)
+RESUMABLE_TASK_PROGRESS_INTERVAL = env.int('RESUMABLE_TASK_PROGRESS_INTERVAL', default=100)
+
 # Recicla worker após N tarefas para liberar memória e conexões de banco de dados.
 # Cada worker filho é substituído após processar este número de tarefas.
 CELERY_WORKER_MAX_TASKS_PER_CHILD = env.int('CELERY_WORKER_MAX_TASKS_PER_CHILD', default=100)

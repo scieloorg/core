@@ -2,7 +2,11 @@ import logging
 import unittest
 from unittest.mock import MagicMock, patch, call
 
+from celery.exceptions import SoftTimeLimitExceeded
+from django.conf import settings
+
 from article.models import Article
+from tracker.execution import MaxContinuationsError, NotProgressingError
 
 # Ajuste este caminho se as tasks estiverem em outro módulo.
 MODULE_PATH = "article.tasks"
@@ -35,17 +39,60 @@ def make_collection(acron3="scl", collection_id=10):
     return MagicMock(acron3=acron3, id=collection_id)
 
 
+class FakeBuilder:
+    """
+    Simula ``ArticleIteratorBuilder``: devolve ``items`` e, como os
+    harvesters antes de cada página, consulta ``should_stop`` no fim.
+    """
+
+    def __init__(self, items=(), checkpoint=None):
+        self.items = items
+        self.checkpoint = checkpoint or {}
+        self.kwargs = None
+
+    def build(self, **kwargs):
+        self.kwargs = kwargs
+        return self
+
+    def from_harvest(self):
+        yield from self.items
+        self.kwargs["should_stop"]()
+
+    def get_checkpoint(self):
+        return self.checkpoint
+
+
+def one_item_then_soft_time_limit():
+    yield {"xml_url": "http://a", "collection_acron": "scl", "pid": "S1"}
+    raise SoftTimeLimitExceeded()
+
+
+class HarvestTestMixin:
+    def setUp(self):
+        # TaskTracker grava no banco; estes testes não usam banco
+        patcher = patch("tracker.execution.record.TaskTracker")
+        self.MockTracker = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.tracker = self.MockTracker.create.return_value
+        self.tracker.configure_mock(
+            id="exec-1",
+            item="",
+            continuation_number=0,
+            total_to_process=0,
+            total_processed=0,
+        )
+
+    def finish_kwargs(self):
+        return self.tracker.finish.call_args.kwargs
+
+    def summary(self):
+        return self.finish_kwargs()["detail"]["1_summary"]
+
+
 # =======================================================================
 # task_harvest_articles
 # =======================================================================
-class TestTaskHarvestArticles(unittest.TestCase):
-    def _patches(self):
-        return (
-            patch(f"{MODULE_PATH}._get_user"),
-            patch(f"{MODULE_PATH}.ArticleIteratorBuilder"),
-            patch(f"{MODULE_PATH}.task_process_article_pipeline"),
-            patch(f"{MODULE_PATH}.UnexpectedEvent"),
-        )
+class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
 
     def test_dispatches_pipeline_task_for_each_yielded_item(self):
         user = make_user()
@@ -110,6 +157,7 @@ class TestTaskHarvestArticles(unittest.TestCase):
         self.assertEqual(kwargs["timeout"], 30)
         self.assertEqual(kwargs["opac_url"], "www.custom.br")
         self.assertEqual(kwargs["stop"], 5)
+        self.assertIsNone(kwargs["checkpoint"])
 
     def test_get_user_failure_creates_event_and_reraises_original_exception(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
@@ -123,13 +171,9 @@ class TestTaskHarvestArticles(unittest.TestCase):
                 )
 
         MockEvent.create.assert_called_once()
+        self.assertIsInstance(self.finish_kwargs()["exception"], RuntimeError)
 
-    def test_exception_after_params_assigned_creates_unexpected_event_and_reraises(self):
-        """
-        Quando a falha ocorre DEPOIS de `params` já estar definido (ex.:
-        dentro da construção do builder ou da iteração de from_harvest),
-        o comportamento é o esperado: loga e relança.
-        """
+    def test_exception_during_harvest_interrupts_creates_event_and_reraises(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
              patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder, \
              patch(f"{MODULE_PATH}.UnexpectedEvent") as MockEvent:
@@ -148,12 +192,187 @@ class TestTaskHarvestArticles(unittest.TestCase):
         self.assertEqual(kwargs["item"], "scl-mex-abc")
         self.assertIsInstance(kwargs["exception"], RuntimeError)
         self.assertEqual(kwargs["detail"]["collection_acron_list"], ["scl", "mex"])
+        # a execução termina interrompida, uma única vez
+        self.tracker.finish.assert_called_once()
+        self.assertIsInstance(self.finish_kwargs()["exception"], RuntimeError)
+
+    def test_records_start_progress_and_finish(self):
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder, \
+             patch(f"{MODULE_PATH}.task_process_article_pipeline"):
+            mock_get_user.return_value = make_user()
+            MockBuilder.return_value.from_harvest.return_value = iter([
+                {"xml_url": "http://a", "collection_acron": "scl", "pid": "S1"},
+                {"xml_url": "http://b", "collection_acron": "scl", "pid": "S2"},
+            ])
+
+            task_harvest_articles(collection_acron_list=["scl"], from_date="2024-01-01")
+
+        create_kwargs = self.MockTracker.create.call_args.kwargs
+        self.assertEqual(create_kwargs["name"], "article.tasks.task_harvest_articles")
+        self.assertEqual(create_kwargs["item"], "scl")
+        self.assertIsNone(create_kwargs["parent"])
+        # os problemas da coleta vão para o registro da execução
+        on_error = MockBuilder.call_args.kwargs["on_error"]
+        self.assertEqual(on_error.__func__.__name__, "add_exception")
+        params = self.finish_kwargs()["detail"]["2_params"]
+        self.assertEqual(params["from_date"], "2024-01-01")
+        self.assertEqual(params["collection_acron_list"], ["scl"])
+        self.assertEqual(self.summary()["result"], "completed")
+        self.assertEqual(self.tracker.total_processed, 2)
+        self.assertFalse(self.finish_kwargs()["continued"])
+
+    def test_dispatch_failure_is_registered_and_harvest_continues(self):
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder, \
+             patch(f"{MODULE_PATH}.task_process_article_pipeline") as mock_pipeline:
+            mock_get_user.return_value = make_user()
+            MockBuilder.return_value.from_harvest.return_value = iter([
+                {"xml_url": "http://a", "collection_acron": "scl", "pid": "S1"},
+                {"xml_url": "http://b", "collection_acron": "scl", "pid": "S2"},
+            ])
+            mock_pipeline.delay.side_effect = [RuntimeError("broker"), None]
+
+            task_harvest_articles(collection_acron_list=["scl"])
+
+        self.assertEqual(mock_pipeline.delay.call_count, 2)
+        error = self.finish_kwargs()["detail"]["4_errors"][0]
+        self.assertEqual(error["item"], "scl S1")
+        self.assertEqual(error["type"], "RuntimeError")
+        self.assertEqual(self.tracker.total_processed, 1)
+        self.assertEqual(self.summary()["result"], "completed with errors")
+
+    def _run(self, builder, **kwargs):
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder, \
+             patch(f"{MODULE_PATH}.task_process_article_pipeline"), \
+             patch(f"{MODULE_PATH}.UnexpectedEvent") as MockEvent, \
+             patch("tracker.execution.resumable.time_budget", return_value=-1), \
+             patch.object(task_harvest_articles, "apply_async") as mock_apply:
+            mock_get_user.return_value = make_user()
+            MockBuilder.side_effect = builder.build
+            error = None
+            try:
+                task_harvest_articles(collection_acron_list=["scl"], **kwargs)
+            except Exception as e:
+                error = e
+        return mock_apply, MockEvent, error
+
+    def test_time_budget_stop_schedules_continuation(self):
+        builder = FakeBuilder(
+            items=[{"xml_url": "http://a", "collection_acron": "scl", "pid": "S1"}],
+            checkpoint={"scl|": {"from_date": "2024-01-31T10:30:15.654000"}},
+        )
+        mock_apply, MockEvent, error = self._run(builder, from_date="2024-01-01")
+
+        self.assertIsNone(error)
+        kwargs = mock_apply.call_args.kwargs["kwargs"]
+        self.assertEqual(
+            kwargs["checkpoint"],
+            {"harvest": {"scl|": {"from_date": "2024-01-31T10:30:15.654000"}}},
+        )
+        self.assertEqual(kwargs["parent_execution_id"], "exec-1")
+        # mesmos parâmetros da coleta original
+        self.assertEqual(kwargs["from_date"], "2024-01-01")
+        self.assertEqual(kwargs["collection_acron_list"], ["scl"])
+        self.assertTrue(self.finish_kwargs()["continued"])
+        self.assertEqual(self.finish_kwargs()["progress"]["stopped_by"], "time_budget")
+        self.assertEqual(
+            self.finish_kwargs()["progress"]["done_in_this_execution"], 1
+        )
+        MockEvent.create.assert_not_called()
+
+    def test_soft_time_limit_schedules_continuation(self):
+        builder = FakeBuilder(
+            items=one_item_then_soft_time_limit(),
+            checkpoint={"scl|": {"from_date": "2024-01-01"}},
+        )
+        mock_apply, MockEvent, error = self._run(builder)
+
+        self.assertIsNone(error)
+        mock_apply.assert_called_once()
+        self.assertTrue(self.finish_kwargs()["continued"])
+        self.assertEqual(
+            self.finish_kwargs()["progress"]["stopped_by"], "soft_time_limit"
+        )
+        MockEvent.create.assert_not_called()
+
+    def test_stop_without_progress_is_interrupted(self):
+        # a continuação parou sem despachar nada e sem avançar o checkpoint
+        checkpoint = {"scl|": {"from_date": "2024-01-01"}}
+        builder = FakeBuilder(items=[], checkpoint=checkpoint)
+        mock_apply, MockEvent, error = self._run(
+            builder, checkpoint={"harvest": checkpoint}, parent_execution_id="exec-0"
+        )
+
+        self.assertIsInstance(error, NotProgressingError)
+        mock_apply.assert_not_called()
+        self.assertIsInstance(self.finish_kwargs()["exception"], NotProgressingError)
+        MockEvent.create.assert_called_once()
+
+    def test_max_continuations_is_interrupted(self):
+        self.tracker.continuation_number = settings.RESUMABLE_TASK_MAX_CONTINUATIONS
+        builder = FakeBuilder(
+            items=[{"xml_url": "http://a", "collection_acron": "scl", "pid": "S1"}],
+            checkpoint={"scl|": {"from_date": "2024-01-02"}},
+        )
+        mock_apply, MockEvent, error = self._run(builder)
+
+        self.assertIsInstance(error, MaxContinuationsError)
+        mock_apply.assert_not_called()
+        self.tracker.finish.assert_called_once()
+        MockEvent.create.assert_called_once()
+
+    def test_soft_time_limit_before_harvest_is_interrupted(self):
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.UnexpectedEvent") as MockEvent, \
+             patch.object(task_harvest_articles, "apply_async") as mock_apply:
+            mock_get_user.side_effect = SoftTimeLimitExceeded()
+            # nada feito: a continuação é recusada
+            with self.assertRaises(NotProgressingError):
+                task_harvest_articles(collection_acron_list=["scl"])
+
+        mock_apply.assert_not_called()
+        self.tracker.finish.assert_called_once()
+        MockEvent.create.assert_called_once()
+
+    def test_continuation_is_linked_to_parent_execution(self):
+        parent = self.MockTracker.objects.filter.return_value.first.return_value
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder, \
+             patch(f"{MODULE_PATH}.task_process_article_pipeline"):
+            mock_get_user.return_value = make_user()
+            MockBuilder.return_value.from_harvest.return_value = iter([])
+
+            task_harvest_articles(
+                collection_acron_list=["scl"],
+                checkpoint={"harvest": {"scl|": {"from_date": "2024-01-01"}}},
+                parent_execution_id="exec-0",
+            )
+
+        self.MockTracker.objects.filter.assert_called_once_with(id="exec-0")
+        self.assertIs(self.MockTracker.create.call_args.kwargs["parent"], parent)
+        self.assertEqual(
+            MockBuilder.call_args.kwargs["checkpoint"],
+            {"scl|": {"from_date": "2024-01-01"}},
+        )
+
+    def test_task_has_its_own_time_limits(self):
+        self.assertEqual(
+            task_harvest_articles.soft_time_limit,
+            settings.RESUMABLE_TASK_SOFT_TIME_LIMIT,
+        )
+        self.assertEqual(
+            task_harvest_articles.time_limit, settings.RESUMABLE_TASK_TIME_LIMIT
+        )
+        self.assertGreater(
+            settings.RESUMABLE_TASK_TIME_LIMIT,
+            settings.RESUMABLE_TASK_SOFT_TIME_LIMIT,
+        )
 
 
-# =======================================================================
-# task_dispatch_articles
-# =======================================================================
-class TestTaskHarvestArticlesTimeout(unittest.TestCase):
+class TestTaskHarvestArticlesTimeout(HarvestTestMixin, unittest.TestCase):
+
     def test_timeout_is_passed_to_pipeline(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
              patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder, \
@@ -168,6 +387,9 @@ class TestTaskHarvestArticlesTimeout(unittest.TestCase):
         self.assertEqual(mock_pipeline.delay.call_args.kwargs["timeout"], 7)
 
 
+# =======================================================================
+# task_dispatch_articles
+# =======================================================================
 class TestTaskDispatchArticles(unittest.TestCase):
     def test_timeout_is_passed_to_pipeline(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \

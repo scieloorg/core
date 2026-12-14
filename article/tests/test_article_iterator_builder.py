@@ -2,6 +2,7 @@ import logging
 import unittest
 from unittest.mock import MagicMock, call, patch
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.db.models import Q
 
 # Ajuste este caminho se a classe estiver em outro módulo.
@@ -832,6 +833,370 @@ class TestOPACHarvester(unittest.TestCase):
                 result = list(builder.from_harvest())
 
         self.assertEqual(result[0]["source_date"], "2024-01-31T10:30:15.654000")
+
+
+    # -------------------------------------------------------------------
+    # problemas registrados sem interromper a coleta
+    # -------------------------------------------------------------------
+    def harvest_with_errors(self, responses, **kwargs):
+        from core.utils.harvesters import OPACHarvester
+
+        on_error = MagicMock()
+        harvester = OPACHarvester(
+            "https://www.scielo.br", "scl", on_error=on_error, **kwargs
+        )
+        with patch(f"{self.HARVESTER_PATH}.fetch_data", side_effect=responses):
+            documents = list(harvester.harvest_documents())
+        return harvester, documents, on_error
+
+    def test_page_error_is_registered_and_harvest_continues(self):
+        harvester, documents, on_error = self.harvest_with_errors(
+            [
+                {"pages": 3, "documents": [self.make_item("aid1")]},
+                RuntimeError("timeout"),
+                {"pages": 3, "documents": [self.make_item("aid3")]},
+            ]
+        )
+        self.assertEqual([d["pid_v3"] for d in documents], ["aid1", "aid3"])
+        self.assertEqual(len(harvester.errors), 1)
+        error = harvester.errors[0]
+        self.assertEqual(error["page"], 2)
+        self.assertEqual(error["error_type"], "RuntimeError")
+        self.assertIn("page=2", error["url"])
+        on_error.assert_called_once_with(error)
+
+    def test_first_page_error_stops_and_is_registered(self):
+        harvester, documents, on_error = self.harvest_with_errors(
+            [RuntimeError("timeout")]
+        )
+        self.assertEqual(documents, [])
+        self.assertEqual(len(harvester.errors), 1)
+        self.assertIn("first page", harvester.errors[0]["message"])
+        on_error.assert_called_once()
+
+    def test_empty_page_inside_range_is_registered_and_harvest_continues(self):
+        harvester, documents, _ = self.harvest_with_errors(
+            [
+                {"pages": 3, "documents": [self.make_item("aid1")]},
+                {"pages": 3, "documents": []},
+                {"pages": 3, "documents": [self.make_item("aid3")]},
+            ]
+        )
+        self.assertEqual([d["pid_v3"] for d in documents], ["aid1", "aid3"])
+        self.assertEqual(len(harvester.errors), 1)
+        self.assertEqual(harvester.errors[0]["page"], 2)
+
+    def test_invalid_document_is_registered(self):
+        harvester, documents, _ = self.harvest_with_errors(
+            [{"pages": 1, "documents": [
+                self.make_item("aid1"), self.make_item("", journal_acronym="abc")
+            ]}]
+        )
+        self.assertEqual([d["pid_v3"] for d in documents], ["aid1"])
+        self.assertEqual(len(harvester.errors), 1)
+        self.assertIn("Invalid document data", harvester.errors[0]["message"])
+
+    def test_soft_time_limit_is_not_swallowed(self):
+        from celery.exceptions import SoftTimeLimitExceeded
+
+        with self.assertRaises(SoftTimeLimitExceeded):
+            self.harvest_with_errors(
+                [
+                    {"pages": 3, "documents": [self.make_item("aid1")]},
+                    SoftTimeLimitExceeded(),
+                ]
+            )
+
+
+# =======================================================================
+# AMHarvester
+# =======================================================================
+class TestAMHarvester(unittest.TestCase):
+    HARVESTER_PATH = "core.utils.harvesters"
+
+    def harvest(self, responses, **kwargs):
+        from core.utils.harvesters import AMHarvester
+
+        on_error = MagicMock()
+        harvester = AMHarvester(
+            "article", "mex", limit=2, on_error=on_error, **kwargs
+        )
+        with patch(
+            f"{self.HARVESTER_PATH}.fetch_data", side_effect=responses
+        ) as mock_fetch:
+            documents = list(harvester.harvest_documents())
+        return harvester, documents, on_error, mock_fetch
+
+    def test_page_error_is_registered_and_harvest_continues(self):
+        harvester, documents, on_error, _ = self.harvest(
+            [
+                {"objects": [{"code": "S1"}, {"code": "S2"}]},
+                RuntimeError("timeout"),
+                {"objects": [{"code": "S5"}]},
+                {"objects": []},
+            ]
+        )
+        self.assertEqual([d["pid_v2"] for d in documents], ["S1", "S2", "S5"])
+        self.assertEqual(len(harvester.errors), 1)
+        self.assertEqual(harvester.errors[0]["offset"], 2)
+        on_error.assert_called_once_with(harvester.errors[0])
+
+    def test_stops_after_consecutive_errors_and_registers_it(self):
+        harvester, documents, _, mock_fetch = self.harvest(
+            [RuntimeError("down")] * 3, max_consecutive_errors=3
+        )
+        self.assertEqual(documents, [])
+        self.assertEqual(mock_fetch.call_count, 3)
+        self.assertEqual(len(harvester.errors), 4)
+        self.assertIn("stopped", harvester.errors[-1]["message"])
+
+    def test_document_without_pid_is_registered(self):
+        harvester, documents, _, _ = self.harvest(
+            [{"objects": [{"code": "S1"}, {"processing_date": "2024-01-01"}]},
+             {"objects": []}]
+        )
+        self.assertEqual([d["pid_v2"] for d in documents], ["S1"])
+        self.assertEqual(len(harvester.errors), 1)
+
+
+
+# =======================================================================
+# Parada controlada (should_stop) e retomada (checkpoint)
+# =======================================================================
+class TestHarvestCheckpoint(unittest.TestCase):
+    HARVESTER_PATH = "core.utils.harvesters"
+
+    def opac_item(self, aid, updated):
+        return {"aid": aid, "journal_acronym": "abc", "pid_v2": f"S{aid}",
+                "updated": updated, "created": updated}
+
+    def test_opac_stops_between_pages_and_checkpoint_is_last_complete_page(self):
+        from core.utils.harvesters import OPACHarvester
+
+        # para antes da 2a página
+        should_stop = MagicMock(side_effect=[False, True])
+        harvester = OPACHarvester(
+            "https://www.scielo.br", "scl", until_date="2024-12-31T00:00:00",
+            should_stop=should_stop,
+        )
+        responses = [{"pages": 3, "documents": [
+            self.opac_item("a1", "2024-01-01T00:00:00.000000"),
+            self.opac_item("a2", "2024-01-02T00:00:00.000000"),
+        ]}]
+        with patch(f"{self.HARVESTER_PATH}.fetch_data", side_effect=responses) as mock_fetch:
+            documents = list(harvester.harvest_documents())
+
+        self.assertEqual([d["pid_v3"] for d in documents], ["a1", "a2"])
+        self.assertEqual(mock_fetch.call_count, 1)
+        self.assertTrue(harvester.stopped)
+        self.assertFalse(harvester.done)
+        # janela original e próxima página
+        self.assertEqual(
+            harvester.checkpoint(),
+            {"from_date": "2000-01-01", "until_date": "2024-12-31T00:00:00", "page": 2},
+        )
+
+    def test_opac_resume_keeps_the_window_and_goes_to_the_next_page(self):
+        from core.utils.harvesters import OPACHarvester
+
+        harvester = OPACHarvester("https://www.scielo.br", "scl")
+        harvester.resume(
+            {"from_date": "2024-01-01", "until_date": "2024-12-31T00:00:00", "page": 2}
+        )
+        with patch(
+            f"{self.HARVESTER_PATH}.fetch_data",
+            side_effect=[{"pages": 2, "documents": []}],
+        ) as mock_fetch:
+            list(harvester.harvest_documents())
+        url = mock_fetch.call_args.args[0]
+        self.assertIn("begin_date=2024-01-01&", url)
+        self.assertIn("end_date=2024-12-31T00%3A00%3A00&", url)
+        self.assertTrue(url.endswith("&page=2"))
+
+    def test_opac_resume_reaches_the_next_document_with_same_updated(self):
+        # cenário da revisão: limit=1, A e B (mesmo updated), uma página por
+        # execução; a continuação deve chegar a B sem repetir A
+        from core.utils.harvesters import OPACHarvester
+
+        a = self.opac_item("A", "2024-01-01T10:00:00.000000")
+        b = self.opac_item("B", "2024-01-01T10:00:00.000000")
+        first = OPACHarvester(
+            "https://www.scielo.br", "scl", limit=1, until_date="2024-12-31T00:00:00",
+            should_stop=MagicMock(side_effect=[False, True]),
+        )
+        with patch(
+            f"{self.HARVESTER_PATH}.fetch_data",
+            side_effect=[{"pages": 2, "documents": [a]}],
+        ):
+            self.assertEqual([d["pid_v3"] for d in first.harvest_documents()], ["A"])
+
+        resumed = OPACHarvester("https://www.scielo.br", "scl", limit=1)
+        resumed.resume(first.checkpoint())
+        with patch(
+            f"{self.HARVESTER_PATH}.fetch_data",
+            side_effect=[{"pages": 2, "documents": [b]}],
+        ) as mock_fetch:
+            self.assertEqual([d["pid_v3"] for d in resumed.harvest_documents()], ["B"])
+        self.assertTrue(mock_fetch.call_args.args[0].endswith("&page=2"))
+        self.assertEqual(resumed.checkpoint(), {"done": True})
+
+    def test_opac_soft_time_limit_after_resume_keeps_the_checkpoint_received(self):
+        from core.utils.harvesters import OPACHarvester
+
+        state = {"from_date": "2024-01-01", "until_date": "2024-12-31T00:00:00", "page": 3}
+        harvester = OPACHarvester("https://www.scielo.br", "scl")
+        harvester.resume(state)
+        with patch(
+            f"{self.HARVESTER_PATH}.fetch_data", side_effect=SoftTimeLimitExceeded()
+        ):
+            with self.assertRaises(SoftTimeLimitExceeded):
+                list(harvester.harvest_documents())
+        self.assertEqual(harvester.checkpoint(), state)
+
+    def test_opac_soft_time_limit_while_reading_a_document_is_not_an_item_error(self):
+        from core.utils.harvesters import OPACHarvester
+
+        harvester = OPACHarvester("https://www.scielo.br", "scl")
+        with patch(
+            f"{self.HARVESTER_PATH}.fetch_data",
+            side_effect=[{"pages": 1, "documents": [
+                self.opac_item("a1", "2024-01-01T00:00:00.000000")
+            ]}],
+        ), patch.object(
+            OPACHarvester, "_build_document", side_effect=SoftTimeLimitExceeded()
+        ):
+            with self.assertRaises(SoftTimeLimitExceeded):
+                list(harvester.harvest_documents())
+        self.assertEqual(harvester.errors, [])
+        self.assertEqual(harvester.checkpoint()["page"], 1)
+
+    def test_am_soft_time_limit_while_reading_a_document_is_not_an_item_error(self):
+        from core.utils.harvesters import AMHarvester
+
+        harvester = AMHarvester("article", "mex", limit=2)
+        with patch(
+            f"{self.HARVESTER_PATH}.fetch_data",
+            side_effect=[{"objects": [{"code": "S1"}]}],
+        ), patch.object(
+            AMHarvester, "_build_document", side_effect=SoftTimeLimitExceeded()
+        ):
+            with self.assertRaises(SoftTimeLimitExceeded):
+                list(harvester.harvest_documents())
+        self.assertEqual(harvester.errors, [])
+        self.assertEqual(harvester.checkpoint()["offset"], 0)
+
+    def test_opac_finished_checkpoint_is_done(self):
+        from core.utils.harvesters import OPACHarvester
+
+        harvester = OPACHarvester("https://www.scielo.br", "scl")
+        with patch(
+            f"{self.HARVESTER_PATH}.fetch_data",
+            side_effect=[{"pages": 1, "documents": [
+                self.opac_item("a1", "2024-01-01T00:00:00.000000")
+            ]}],
+        ):
+            list(harvester.harvest_documents())
+        self.assertTrue(harvester.done)
+        self.assertEqual(harvester.checkpoint(), {"done": True})
+
+    def test_am_stops_between_pages_and_resumes_from_offset(self):
+        from core.utils.harvesters import AMHarvester
+
+        should_stop = MagicMock(side_effect=[False, True])
+        harvester = AMHarvester(
+            "article", "mex", limit=2, until_date="2024-12-31", should_stop=should_stop
+        )
+        with patch(
+            f"{self.HARVESTER_PATH}.fetch_data",
+            side_effect=[{"objects": [{"code": "S1"}, {"code": "S2"}]}],
+        ):
+            documents = list(harvester.harvest_documents())
+        self.assertEqual([d["pid_v2"] for d in documents], ["S1", "S2"])
+        self.assertTrue(harvester.stopped)
+        state = {"from_date": "1997-01-01", "until_date": "2024-12-31", "offset": 2}
+        self.assertEqual(harvester.checkpoint(), state)
+
+        resumed = AMHarvester("article", "mex", limit=2)
+        resumed.resume(state)
+        with patch(
+            f"{self.HARVESTER_PATH}.fetch_data", side_effect=[{"objects": []}]
+        ) as mock_fetch:
+            list(resumed.harvest_documents())
+        self.assertIn("offset=2", mock_fetch.call_args.args[0])
+        self.assertIn("until=2024-12-31", mock_fetch.call_args.args[0])
+        self.assertEqual(resumed.checkpoint(), {"done": True})
+
+    def fake_harvester(self, journal, documents, stopped=False, checkpoint=None):
+        harvester = MagicMock()
+        harvester.journal = journal
+        harvester.harvest_documents.return_value = documents
+        harvester.stopped = stopped
+        harvester.checkpoint.return_value = checkpoint or {"done": True}
+        return harvester
+
+    def doc(self, pid):
+        return {"url": f"http://x/{pid}.xml", "pid_v2": pid, "updated": "2024-01-01"}
+
+    def test_builder_skips_done_harvesters_and_resumes_the_others(self):
+        builder = make_builder(
+            collection_acron_list=["scl"],
+            checkpoint={"scl|abc": {"done": True}, "scl|def": {"from_date": "2024-01-01"}},
+        )
+        done = self.fake_harvester("abc", [self.doc("S1")])
+        pending = self.fake_harvester("def", [self.doc("S2")])
+        with patch(f"{MODULE_PATH}.Collection") as MockCollection, \
+             patch.object(builder, "_build_harvesters", return_value=[done, pending]):
+            MockCollection.objects.count.return_value = 5
+            result = list(builder.from_harvest())
+
+        self.assertEqual([r["pid"] for r in result], ["S2"])
+        done.harvest_documents.assert_not_called()
+        pending.resume.assert_called_once_with({"from_date": "2024-01-01"})
+        self.assertFalse(builder.stopped)
+        self.assertEqual(
+            builder.get_checkpoint(),
+            {"scl|abc": {"done": True}, "scl|def": {"done": True}},
+        )
+
+    def test_builder_stops_when_harvester_stops(self):
+        builder = make_builder(collection_acron_list=["scl"])
+        first = self.fake_harvester(
+            "abc", [self.doc("S1")], stopped=True,
+            checkpoint={"from_date": "2024-01-01"},
+        )
+        second = self.fake_harvester("def", [self.doc("S2")])
+        with patch(f"{MODULE_PATH}.Collection") as MockCollection, \
+             patch.object(builder, "_build_harvesters", return_value=[first, second]):
+            MockCollection.objects.count.return_value = 5
+            result = list(builder.from_harvest())
+
+        self.assertEqual([r["pid"] for r in result], ["S1"])
+        second.harvest_documents.assert_not_called()
+        self.assertTrue(builder.stopped)
+        self.assertEqual(builder.get_checkpoint(), {"scl|abc": {"from_date": "2024-01-01"}})
+
+    def test_builder_checkpoint_includes_harvester_in_progress(self):
+        builder = make_builder(collection_acron_list=["scl"])
+        harvester = self.fake_harvester(
+            "abc", [self.doc("S1"), self.doc("S2")],
+            checkpoint={"from_date": "2024-01-01"},
+        )
+        with patch(f"{MODULE_PATH}.Collection") as MockCollection, \
+             patch.object(builder, "_build_harvesters", return_value=[harvester]):
+            MockCollection.objects.count.return_value = 5
+            iterator = builder.from_harvest()
+            next(iterator)
+            # interrompida no meio (ex.: SoftTimeLimitExceeded)
+            self.assertEqual(
+                builder.get_checkpoint(), {"scl|abc": {"from_date": "2024-01-01"}}
+            )
+
+    def test_build_harvesters_passes_should_stop(self):
+        should_stop = MagicMock()
+        builder = make_builder(should_stop=should_stop)
+        with patch(f"{MODULE_PATH}.OPACHarvester") as MockOPACHarvester:
+            list(builder._build_harvesters("scl"))
+        self.assertIs(MockOPACHarvester.call_args.kwargs["should_stop"], should_stop)
 
 
 if __name__ == "__main__":
