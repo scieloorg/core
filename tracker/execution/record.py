@@ -2,7 +2,8 @@
 Registro da execução de uma task no ``TaskTracker``.
 
 ``TaskExecution`` acumula, em ordem, as etapas, os números e os erros de
-uma execução e grava tudo em ``TaskTracker.detail`` ao terminar. Usado por
+uma execução e grava tudo em ``TaskTracker.detail``: os parâmetros no
+início, o parcial junto com cada progresso e o resultado ao terminar. Usado por
 qualquer app; a retomada após interrupção fica em
 ``tracker.execution.resumable``.
 """
@@ -25,8 +26,9 @@ class NothingToProcess(Exception):
 class TaskExecution:
     """
     Wrapper para TaskTracker que registra, em ordem cronológica, as etapas
-    executadas por uma task e persiste tudo em ``TaskTracker.detail`` ao
-    finalizar.
+    executadas por uma task e persiste tudo em ``TaskTracker.detail``
+    (parâmetros no início, parcial a cada ``save_progress`` e resultado ao
+    finalizar).
 
     Guarda no máximo ``MAX_STORED_ERRORS`` erros, mas conta todos.
 
@@ -38,7 +40,8 @@ class TaskExecution:
 
         {
           "1_summary": {
-            "result": "completed" | "interrupted (ValueError: ...)",
+            "result": "running" | "completed" | "completed with errors"
+                      | "interrupted (ValueError: ...)",
             "duration": "1m05.2s",
             "total_to_process": 10, "total_processed": 9, "total_errors": 1,
             "status": {  # distribuição de status antes e depois (add_status)
@@ -81,6 +84,7 @@ class TaskExecution:
             item=item,
             parent=parent,
             task_id=task_id,
+            detail=self._to_json({"2_params": params}),
         )
         self.steps = []
         self.stats = {}
@@ -122,9 +126,15 @@ class TaskExecution:
             self.add_exception(traceback.format_exc(), item=item)
 
     def save_progress(self, progress):
-        """Grava o checkpoint no TaskTracker sem terminar a execução."""
+        """
+        Grava o checkpoint no TaskTracker sem terminar a execução, com o
+        parcial de ``detail`` (parâmetros, erros e contadores) e os totais,
+        para não perdê-los se o worker for terminado à força.
+        """
         try:
-            self.task_tracker.update_progress(self._to_json(progress))
+            self.task_tracker.update_progress(
+                self._to_json(progress), detail=self._detail("running")
+            )
         except Exception as e:
             exc_type, exc_value, exc_traceback = sys.exc_info()
             UnexpectedEvent.create(
@@ -354,17 +364,11 @@ class TaskExecution:
         """
         Persiste o resultado no TaskTracker. ``continued``: a execução parou
         de forma controlada e segue em outra (ver
-        tracker.execution.resumable); os erros de itens não a tornam
-        interrompida.
+        tracker.execution.resumable). Os erros de itens não a tornam
+        interrompida: ao chegar ao fim, fica "finished" (com ``completed``
+        False e os erros no resumo).
         """
         try:
-            if exception or exc_traceback:
-                completed = False
-            elif continued:
-                completed = True
-            else:
-                completed = not self.errors_count
-
             if exception:
                 result = f"interrupted ({type(exception).__name__}: {exception})"
             elif exc_traceback:
@@ -380,52 +384,12 @@ class TaskExecution:
             else:
                 result = "completed"
 
-            summary = dict(self.stats)
-            summary.update({
-                "result": result,
-                "duration": self._format_seconds(time.monotonic() - self._started),
-                "total_to_process": self.total_to_process,
-                "total_processed": self.total_processed,
-                "total_errors": self.errors_count,
-            })
-            if self.first_status:
-                # distribuição de status antes e depois da execução
-                summary["status"] = {
-                    "1_before": self.first_status,
-                    "2_after": self.last_status,
-                    "3_changes": (
-                        self._status_changes(self.first_status, self.last_status)
-                        or "no changes"
-                    ),
-                }
-
-            detail = {
-                "1_summary": summary,
-                "2_params": self.params,
-                "3_steps": self.steps,
-                "4_errors": self.errors,
-            }
-            if data:
-                detail["5_data"] = data
-            detail = self._to_json(detail)
-            try:
-                json.dumps(detail)
-            except Exception:
-                fixed_detail = {}
-                for key, value in detail.items():
-                    try:
-                        json.dumps(value)
-                        fixed_detail[key] = value
-                    except Exception:
-                        fixed_detail[key] = str(value)
-                detail = fixed_detail
-
             self.task_tracker.finish(
-                completed=completed,
+                completed=not (exception or exc_traceback or self.errors_count),
                 exception=exception,
                 exc_traceback=exc_traceback,
-                detail=detail,
-                continued=continued and completed,
+                detail=self._detail(result, data),
+                continued=continued,
                 progress=self._to_json(progress) if progress is not None else None,
             )
         except Exception as e:
@@ -436,3 +400,46 @@ class TaskExecution:
                 exception=e,
                 exc_traceback=exc_traceback,
             )
+
+    def _detail(self, result, data=None):
+        """``detail`` da execução, com ``result`` no resumo."""
+        summary = dict(self.stats)
+        summary.update({
+            "result": result,
+            "duration": self._format_seconds(time.monotonic() - self._started),
+            "total_to_process": self.total_to_process,
+            "total_processed": self.total_processed,
+            "total_errors": self.errors_count,
+        })
+        if self.first_status:
+            # distribuição de status antes e depois da execução
+            summary["status"] = {
+                "1_before": self.first_status,
+                "2_after": self.last_status,
+                "3_changes": (
+                    self._status_changes(self.first_status, self.last_status)
+                    or "no changes"
+                ),
+            }
+
+        detail = {
+            "1_summary": summary,
+            "2_params": self.params,
+            "3_steps": self.steps,
+            "4_errors": self.errors,
+        }
+        if data:
+            detail["5_data"] = data
+        detail = self._to_json(detail)
+        try:
+            json.dumps(detail)
+        except Exception:
+            fixed_detail = {}
+            for key, value in detail.items():
+                try:
+                    json.dumps(value)
+                    fixed_detail[key] = value
+                except Exception:
+                    fixed_detail[key] = str(value)
+            detail = fixed_detail
+        return detail
