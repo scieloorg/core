@@ -6,6 +6,7 @@ import re
 import unicodedata
 from datetime import datetime
 
+import nh3
 from django.contrib.auth import get_user_model
 from django.core.validators import RegexValidator
 from django.forms import TextInput
@@ -3672,8 +3673,10 @@ class ClassicWebsitePageHTML(models.Model):
     @classmethod
     def get_extracted_html(cls, scielo_journal, language_code):
         """
-        HTML extraído da página clássica. O idioma da página vem primeiro;
-        se ele não tiver conteúdo, segue a ordem de CLASSIC_WEBSITE_PAGE_LANGUAGES.
+        HTML extraído da página clássica, sanitizado para ser exibido: o HTML
+        vem de fora e pode trazer script, eventos e links javascript:.
+        O idioma da página vem primeiro; se ele não tiver conteúdo, segue a
+        ordem de CLASSIC_WEBSITE_PAGE_LANGUAGES.
         """
         by_language = dict(
             cls.objects.filter(
@@ -3688,7 +3691,8 @@ class ClassicWebsitePageHTML(models.Model):
             (language_code or "")[:2],
             *(code for code, _label in choices.CLASSIC_WEBSITE_PAGE_LANGUAGES),
         ]
-        return next((by_language[code] for code in languages if code in by_language), None)
+        html = next((by_language[code] for code in languages if code in by_language), None)
+        return html and nh3.clean(html)
 
 
 class AuthorInstructionsHTML(ClassicWebsitePageHTML):
