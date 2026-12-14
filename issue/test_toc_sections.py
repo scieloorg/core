@@ -228,6 +228,36 @@ class IssueAddSectionsTest(SectionsTestMixin, TestCase):
         )
 
 
+class GetItemsByTitleTest(SectionsTestMixin, TestCase):
+    def test_finds_parts_of_v49_title_split_by_language(self):
+        en = Language.objects.create(creator=self.user, code2="en")
+        AMIssue.objects.create(
+            creator=self.user, pid="scl-", collection=self.collection,
+            new_record=self.issue,
+            data={"issue": {"v49": [
+                {"c": "C1", "t": "Comunicação Breve / Brief Communication"},
+            ]}},
+        )
+        self.issue.add_sections(
+            self.user,
+            [
+                {"c": "C1", "l": self.pt, "t": "Comunicação Breve"},
+                {"c": "C1", "l": en, "t": "Brief Communication"},
+                {"c": "C2", "l": self.pt, "t": "Comunicação Breve"},
+            ],
+            self.collection,
+        )
+
+        items = TableOfContents.get_items_by_title(
+            self.issue, "Comunicação Breve / Brief Communication"
+        )
+
+        self.assertEqual(
+            [("C1", "Comunicação Breve"), ("C1", "Brief Communication")],
+            [(item.journal_toc.code, item.journal_toc.text) for item in items],
+        )
+
+
 class GetOrCreateTocSectionsTest(SectionsTestMixin, TestCase):
     def add_am_issue(self, acron3, data):
         return AMIssue.objects.create(
