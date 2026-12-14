@@ -31,7 +31,11 @@ class TaskExecutionInitTest(TestCase):
         task_exec = record.TaskExecution(name="task", item="item1", params={"a": 1})
 
         mock_tracker_cls.create.assert_called_once_with(
-            name="task", item="item1", parent=None, task_id=None
+            name="task",
+            item="item1",
+            parent=None,
+            task_id=None,
+            detail={"2_params": {"a": 1}},
         )
         self.assertEqual(task_exec.task_tracker, mock_tracker)
         self.assertEqual(task_exec.params, {"a": 1})
