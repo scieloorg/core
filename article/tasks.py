@@ -741,8 +741,9 @@ def task_recheck_article_availability(
         timeout: timeout (segundos) da consulta de cada URL
 
     Returns:
-        dict com totais (pares verificados, itens indisponíveis) e id do
-        ReportCSV (None se não houve itens verificados)
+        dict com totais (pares selecionados, verificados, ignorados, com
+        falha e itens indisponíveis) e id do ReportCSV (None se não houve
+        pares a verificar)
     """
     params = {
         "days": days,
