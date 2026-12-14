@@ -51,7 +51,9 @@ class ResumableHarvestMixin:
       retornar True, a coleta para ali (``self.stopped``), sem perder nem
       repetir documentos.
     - ``checkpoint()``: estado para retomar a coleta (``{"done": True}``
-      quando terminou).
+      quando terminou). Guarda a janela original (``from_date`` e
+      ``until_date``) e a próxima página ainda não concluída: a posição
+      recebida só muda quando outra página é concluída.
     - ``resume(state)``: aplica um estado obtido de ``checkpoint()``.
     """
 
@@ -203,6 +205,8 @@ class AMHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
             for item in objects:
                 try:
                     document = self._build_document(item)
+                except SoftTimeLimitExceeded:
+                    raise
                 except Exception as e:
                     self._register_error(
                         "Unable to read document data",
@@ -218,10 +222,17 @@ class AMHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
             self.offset += self.limit
 
     def _checkpoint(self):
-        return {"offset": self.offset}
+        return {
+            "from_date": self.from_date,
+            "until_date": self.until_date,
+            "offset": self.offset,
+        }
 
     def resume(self, state):
-        self.offset = (state or {}).get("offset") or 0
+        state = state or {}
+        self.from_date = state.get("from_date") or self.from_date
+        self.until_date = state.get("until_date") or self.until_date
+        self.offset = state.get("offset") or 0
 
     def _build_document(self, item):
         # Extrai dados básicos
@@ -270,8 +281,9 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
     Harvester para coletar documentos do OPAC.
 
     Um erro numa página é registrado e a coleta segue para a página
-    seguinte. Só a falha da primeira página encerra a coleta, porque sem
-    ela não se sabe o total de páginas; essa falha também é registrada.
+    seguinte. Só a falha da primeira página buscada encerra a coleta,
+    porque sem ela não se sabe o total de páginas; essa falha também é
+    registrada.
     """
 
     def __init__(
@@ -303,10 +315,12 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
         """
         self._init_errors(on_error)
         self._init_state(should_stop)
-        # updated do último documento da última página completa: os
-        # documentos vêm em ordem crescente de updated, então serve de
-        # from_date (inclusivo) para retomar a coleta
-        self.resume_from_date = None
+        # próxima página a buscar: só avança quando a página é concluída.
+        # A retomada mantém a janela (from_date, until_date) e segue desta
+        # página; avançar from_date para o updated do último documento
+        # repetiria a página (o filtro é inclusivo) ou pularia documentos
+        # com o mesmo updated.
+        self.page = 1
         self.domain = domain
         self.collection_acron = collection_acron
         # Datas e corte do counter_dict v2:
@@ -353,7 +367,6 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
                 - source_type: 'opac'
                 - metadata: Metadados adicionais do documento
         """
-        page = 1
         total_pages = None
 
         # Constrói URL
@@ -369,6 +382,7 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
         while True:
             if self._must_stop():
                 return
+            page = self.page
             url = f"{main_url}&page={page}"
             logging.info(f"Fetching OPAC documents from: {url}")
 
@@ -382,7 +396,8 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
                 raise
             except Exception as e:
                 if total_pages is None:
-                    # sem a primeira página não se sabe o total de páginas
+                    # sem a primeira página buscada não se sabe o total de
+                    # páginas
                     self._register_error(
                         "Unable to fetch the first page: harvest stopped",
                         url=url,
@@ -413,10 +428,11 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
                         page=page,
                     )
 
-                last_updated = None
                 for item in documents:
                     try:
                         document = self._build_document(item)
+                    except SoftTimeLimitExceeded:
+                        raise
                     except Exception as e:
                         self._register_error(
                             "Unable to read document data",
@@ -427,31 +443,30 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
                         )
                         continue
                     if document:
-                        last_updated = document["updated"] or last_updated
                         yield document
-                # página completa: todos os documentos já foram entregues
-                if last_updated:
-                    self.resume_from_date = last_updated
 
-            # Verifica se deve continuar
-            page += 1
-            if self.stop and page > self.stop:
+            # página concluída: todos os documentos já foram entregues
+            self.page += 1
+            if self.stop and self.page > self.stop:
                 break
-            if total_pages and page > total_pages:
+            if total_pages and self.page > total_pages:
                 logging.info(f"Completed all {total_pages} pages")
                 break
             if not total_pages and response is None:
                 break
 
     def _checkpoint(self):
-        if self.resume_from_date:
-            return {"from_date": self.resume_from_date}
-        return {}
+        return {
+            "from_date": self.from_date,
+            "until_date": self.until_date,
+            "page": self.page,
+        }
 
     def resume(self, state):
-        from_date = (state or {}).get("from_date")
-        if from_date:
-            self.from_date = from_date
+        state = state or {}
+        self.from_date = state.get("from_date") or self.from_date
+        self.until_date = state.get("until_date") or self.until_date
+        self.page = state.get("page") or 1
 
     def _build_document(self, item):
         pid_v3 = item.get("aid") or item.get("pid_v3")
