@@ -621,17 +621,21 @@ class Issue(CommonControlField, ClusterableModel):
         A ordem de section_list é registrada em sort_order. As seções da
         coleção que não estão em section_list são removidas, exceto as
         vinculadas a artigos.
+
+        Raises:
+            ValueError: se alguma seção não tem texto ou idioma; as seções
+            válidas são gravadas, mas nenhuma é removida
         """
         if not section_list:
             return
             
         keep_ids = []
+        invalid = []
         for sort_order, item in enumerate(section_list):
             section_title = item.get("t")
-            if not section_title:
-                continue
             language = item.get("l")
-            if not language:
+            if not section_title or not language:
+                invalid.append(item)
                 continue
 
             toc = TableOfContents.create_or_update(
@@ -648,6 +652,8 @@ class Issue(CommonControlField, ClusterableModel):
                 toc.save()
             keep_ids.append(toc.id)
 
+        if invalid:
+            raise ValueError(f"Sections without text or language: {invalid}")
         self.table_of_contents.filter(
             journal_toc__collection=collection,
             article__isnull=True,
