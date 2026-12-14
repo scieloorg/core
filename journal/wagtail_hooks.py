@@ -23,6 +23,7 @@ from config.menu import get_menu_order
 from core.viewsets import (
     CommonControlFieldCreateView,
     CommonControlFieldEditView,
+    ClassicWebsitePageHTMLViewSet,
     CommonControlFieldViewSet,
     LegacyRecordSnippetViewSet,
 )
@@ -547,6 +548,11 @@ class CrossmarkPolicyAdmin(SnippetViewSet):
         return qs.none()
 
 
+class AuthorInstructionsHTMLAdmin(ClassicWebsitePageHTMLViewSet):
+    model = models.AuthorInstructionsHTML
+    menu_label = _("Author Instructions HTML")
+
+
 class JournalSnippetViewSetGroup(SnippetViewSetGroup):
     menu_label = _("Journals")
     menu_icon = "folder-open-inverse"
@@ -563,6 +569,7 @@ class JournalSnippetViewSetGroup(SnippetViewSetGroup):
         JournalTableOfContentsViewSet,
         CrossmarkPolicyAdmin,
         AMJournalAdmin,
+        AuthorInstructionsHTMLAdmin,
     )
 
 
