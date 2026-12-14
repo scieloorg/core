@@ -2,7 +2,7 @@ import django_filters
 from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Prefetch
-from django.http import HttpResponseRedirect
+from django.http import HttpResponseRedirect, JsonResponse
 from django.urls import path
 from django.utils.translation import gettext_lazy as _
 from wagtail import hooks
@@ -20,6 +20,12 @@ from wagtailautocomplete.edit_handlers import AutocompletePanel
 
 from collection.models import Collection
 from config.menu import get_menu_order
+from core.viewsets import (
+    CommonControlFieldCreateView,
+    CommonControlFieldEditView,
+    CommonControlFieldViewSet,
+    LegacyRecordSnippetViewSet,
+)
 from journalpage.models import JournalPage
 
 from . import models
@@ -33,17 +39,10 @@ from .proxys import (
 from .views import import_file, validate
 
 
-class OfficialJournalCreateViewSnippet(CreateView):
-    def form_valid(self, form):
-        self.object = form.save_all(self.request.user)
-        return HttpResponseRedirect(self.get_success_url())
-
-
-class OfficialJournalSnippetViewSet(SnippetViewSet):
+class OfficialJournalSnippetViewSet(CommonControlFieldViewSet):
     model = models.OfficialJournal
     menu_label = _("Journals (ISSN)")
     inspect_view_enabled = True
-    add_view_class = OfficialJournalCreateViewSnippet
     menu_icon = "folder"
     menu_order = 100
     add_to_settings_menu = False
@@ -69,16 +68,9 @@ class OfficialJournalSnippetViewSet(SnippetViewSet):
     )
 
 
-class JournalExporterCreateView(CreateView):
-    def form_valid(self, form):
-        self.object = form.save_all(self.request.user)
-        return HttpResponseRedirect(self.get_success_url())
-
-
-class JournalExporterSnippetViewSet(SnippetViewSet):
+class JournalExporterSnippetViewSet(CommonControlFieldViewSet):
     model = models.JournalExporter
     inspect_view_enabled = True
-    add_view_class = JournalExporterCreateView
     menu_label = _("Journal Exporter")
     menu_icon = "folder"
     menu_order = 300
@@ -102,26 +94,6 @@ class JournalExporterSnippetViewSet(SnippetViewSet):
         "parent__title",
         "pid",
     )
-
-
-class JournalFormValidMixin:
-    """Mixin for handling form_valid in Journal views"""
-
-    def form_valid(self, form):
-        self.object = form.save_all(self.request.user)
-        return HttpResponseRedirect(self.get_success_url())
-
-
-class JournalCreateView(JournalFormValidMixin, CreateView):
-    pass
-
-
-class JournalEditView(JournalFormValidMixin, EditView):
-    """
-    Custom EditView for Journal that uses JournalFormValidMixin to handle form_valid.
-    The mixin ensures proper form handling by calling form.save_all(request.user).
-    """
-    pass
 
 
 class JournalFilterSet(WagtailFilterSet):
@@ -282,8 +254,8 @@ class JournalAdminSnippetViewSet(FilteredJournalQuerysetMixin, SnippetViewSet):
     model = models.Journal
     inspect_view_enabled = True
     menu_label = _("Journals (admin)")
-    add_view_class = JournalCreateView
-    edit_view_class = JournalEditView
+    add_view_class = CommonControlFieldCreateView
+    edit_view_class = CommonControlFieldEditView
     menu_icon = "folder"
     menu_order = get_menu_order("journal")
     add_to_settings_menu = False
@@ -295,7 +267,7 @@ class JournalAdminEditorSnippetViewSet(FilteredJournalQuerysetMixin, SnippetView
     model = JournalProxyEditor
     inspect_view_enabled = True
     menu_label = _("Journals")
-    edit_view_class = JournalEditView
+    edit_view_class = CommonControlFieldEditView
     menu_icon = "folder"
     menu_order = get_menu_order("journal")
     add_to_settings_menu = False
@@ -307,7 +279,7 @@ class JournalAdminPolicySnippetViewSet(FilteredJournalQuerysetMixin, SnippetView
     model = JournalProxyPanelPolicy
     inspect_view_enabled = True
     menu_label = _("Journal Policies")
-    edit_view_class = JournalEditView
+    edit_view_class = CommonControlFieldEditView
     menu_icon = "folder"
     menu_order = get_menu_order("journal")
     add_to_settings_menu = False
@@ -321,7 +293,7 @@ class JournalAdminInstructionsForAuthorsSnippetViewSet(
     model = JournalProxyPanelInstructionsForAuthors
     inspect_view_enabled = True
     menu_label = _("Journal Instructions for Authors")
-    edit_view_class = JournalEditView
+    edit_view_class = CommonControlFieldEditView
     menu_icon = "folder"
     menu_order = get_menu_order("journal")
     add_to_settings_menu = False
@@ -337,7 +309,7 @@ class JournalAdminOnlySnippetViewSet(FilteredJournalQuerysetMixin, SnippetViewSe
     model = JournalProxyAdminOnly
     inspect_view_enabled = True
     menu_label = _("Journals (Admin Only)")
-    edit_view_class = JournalEditView
+    edit_view_class = CommonControlFieldEditView
     menu_icon = "folder"
     menu_order = get_menu_order("journal")
     add_to_settings_menu = False
@@ -354,13 +326,11 @@ class JournalAdminOnlySnippetViewSet(FilteredJournalQuerysetMixin, SnippetViewSe
         return super().get_queryset(request)
 
 
-class SciELOJournalCreateView(CreateView):
-    def form_valid(self, form):
-        self.object = form.save_all(self.request.user)
-        return HttpResponseRedirect(self.get_success_url())
+class SciELOJournalCreateView(CommonControlFieldCreateView):
+    initial = {"status": "?"}
 
 
-class SciELOJournalAdminViewSet(SnippetViewSet):
+class SciELOJournalAdminViewSet(CommonControlFieldViewSet):
 
     model = models.SciELOJournal
     inspect_view_enabled = True
@@ -408,8 +378,41 @@ class SciELOJournalAdminViewSet(SnippetViewSet):
 
         return models.SciELOJournal.objects.none()
 
+    def get_urlpatterns(self):
+        return super().get_urlpatterns() + [
+            path("form-helper/", self.form_helper_view, name="form_helper"),
+        ]
 
-class AMJournalAdmin(SnippetViewSet):
+    def form_helper_view(self, request):
+        """
+        Usado pelo JS do formulário: ISSN SciELO e acrônimo sugerido para o
+        periódico, e se o acrônimo já existe na coleção.
+        """
+        pk = lambda key: request.GET.get(key, "").isdigit() and request.GET[key] or None
+        journal = models.Journal.objects.filter(pk=pk("journal")).first()
+        suggested = models.SciELOJournal.suggest_journal_acron(journal)
+        acron = request.GET.get("acron") or suggested
+        exists = bool(
+            pk("collection")
+            and acron
+            and models.SciELOJournal.objects.filter(
+                collection_id=pk("collection"), journal_acron=acron
+            )
+            .exclude(pk=pk("exclude"))
+            .exists()
+        )
+        return JsonResponse(
+            {
+                "issn_scielo": models.SciELOJournal.get_issn_scielo_from_journal(journal),
+                "suggested_acron": suggested,
+                "message": _("Acronym {} is already used in this collection.").format(acron)
+                if exists
+                else "",
+            }
+        )
+
+
+class AMJournalAdmin(LegacyRecordSnippetViewSet):
     model = models.AMJournal
     menu_label = _("AM Journal")
     menu_icon = "folder"

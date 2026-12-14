@@ -9,7 +9,6 @@ from wagtail.fields import RichTextField
 from wagtail.models import Orderable
 from wagtailautocomplete.edit_handlers import AutocompletePanel
 
-from core.forms import CoreAdminModelForm
 from core.models import (
     BaseExporter,
     BaseLegacyRecord,
@@ -23,6 +22,8 @@ from core.utils.date_utils import get_date_range
 from journal.models import Journal, JournalTableOfContents
 from location.models import City
 from .exceptions import IssueLegacyKeyConflictError
+from .forms import IssueForm
+from .panels import LegacyIssuesPanel
 from .utils.extract_digits import _get_digits
 from tracker.models import UnexpectedEvent
 
@@ -61,16 +62,29 @@ class AMIssue(BaseLegacyRecord):
             ),
         ]
 
-    panels = [
-        AutocompletePanel("collection"),
-        FieldPanel("pid"),
+    # collection e pid são definidos somente pelo sistema (importação do
+    # ArticleMeta ou geração automática); campos read_only são excluídos
+    # do form, então o usuário não os altera na criação nem na edição.
+    panels_legacy_issue = [
+        AutocompletePanel("collection", read_only=True),
+        FieldPanel("pid", read_only=True),
         FieldPanel("allow_import_from_am"),
         FieldPanel("allow_export_to_am"),
         FieldPanel("status"),
+    ]
+
+    panels_articlemeta = [
         FieldPanel("processing_date"),
         FieldPanel("url"),
         FieldPanel("data", read_only=True),
     ]
+
+    edit_handler = TabbedInterface(
+        [
+            ObjectList(panels_legacy_issue, heading=_("Legacy issue")),
+            ObjectList(panels_articlemeta, heading=_("ArticleMeta")),
+        ]
+    )
 
 
 class Issue(CommonControlField, ClusterableModel):
@@ -121,7 +135,7 @@ class Issue(CommonControlField, ClusterableModel):
     def autocomplete_label(self):
         return str(self)
 
-    base_form_class = CoreAdminModelForm
+    base_form_class = IssueForm
 
     panels_issue = [
         AutocompletePanel("journal"),
@@ -160,6 +174,32 @@ class Issue(CommonControlField, ClusterableModel):
             ObjectList(panels_operation, heading=_("Operation")),
             ObjectList(panels_bibl, heading=_("Bibliographic Strip")),
             ObjectList(panels_table_of_contents, heading=_("Sections")),
+        ]
+    )
+
+    # Usado somente na edição (IssueEditView): journal, volume, number e
+    # supplement ficam somente leitura (campos read_only são excluídos do
+    # form, então não são alterados no POST) e a aba Collections lista os
+    # AMIssue vinculados.
+    panels_issue_for_update = [
+        AutocompletePanel("journal", read_only=True),
+        FieldPanel("volume", read_only=True),
+        FieldPanel("number", read_only=True),
+        FieldPanel("supplement", read_only=True),
+        InlinePanel("issue_title", label=_("Issue title")),
+    ]
+
+    panels_collections = [
+        LegacyIssuesPanel(heading=_("Legacy issues")),
+    ]
+
+    edit_handler_for_update = TabbedInterface(
+        [
+            ObjectList(panels_issue_for_update, heading=_("Issue")),
+            ObjectList(panels_operation, heading=_("Operation")),
+            ObjectList(panels_bibl, heading=_("Bibliographic Strip")),
+            ObjectList(panels_table_of_contents, heading=_("Sections")),
+            ObjectList(panels_collections, heading=_("Collections")),
         ]
     )
 
@@ -228,19 +268,101 @@ class Issue(CommonControlField, ClusterableModel):
         Nos demais fluxos (exportação), AMIssue deve ser apenas consultado
         (get_legacy_keys).
 
-        Cria somente para as coleções com platform_status em
-        platform_status_list (default: PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE;
-        as demais recebem AMIssue pela importação do ArticleMeta) e em que o
-        Issue ainda não tem AMIssue. O AMIssue criado tem
-        allow_import_from_am=False (a importação do ArticleMeta não altera
-        seus dados) e allow_export_to_am=True.
-
-        Nunca altera AMIssue já existente: se (collection, pid) já está
-        registrado sem Issue, apenas o vincula a este Issue.
+        Equivale a complete_legacy_keys restrito às coleções com
+        platform_status em platform_status_list (default:
+        PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE; as demais recebem
+        AMIssue pela importação do ArticleMeta).
 
         Raises:
             IssueLegacyKeyConflictError: (collection, pid) já pertence a outro
                 Issue (as chaves sem conflito são criadas)
+        """
+        result = self.complete_legacy_keys(
+            user,
+            platform_status_list=(
+                platform_status_list or PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE
+            ),
+        )
+        if result["conflicts"]:
+            raise IssueLegacyKeyConflictError(self, result["conflicts"])
+        return result
+
+    def _matches_am_issue_data(self, am_issue):
+        """
+        Compara volume, number e supplement do Issue com os dados do
+        ArticleMeta registrados no AMIssue (sem coletar dados)
+        """
+        # Evita importacao circular
+        from issue.articlemeta.loader import get_issue_data_from_am_issue
+
+        try:
+            am_data = get_issue_data_from_am_issue(am_issue)
+        except Exception:
+            return False
+
+        def norm(value):
+            return (str(value).strip() or None) if value is not None else None
+
+        return all(
+            norm(am_data.get(name)) == norm(getattr(self, name))
+            for name in ("volume", "number", "supplement")
+        )
+
+    def find_am_issue(self, collection, journal_pid):
+        """
+        Busca, na coleção, o AMIssue que corresponde a este Issue:
+
+        1. pelo pid (journal_pid + year + issue_pid_suffix), vinculado ou não
+           a algum Issue
+        2. senão, entre os AMIssue sem Issue, com dados do ArticleMeta e pid
+           iniciado por journal_pid + year, o que tem os mesmos volume,
+           number e supplement (o sufixo do pid gerado no core pode ser
+           diferente do sufixo do ArticleMeta)
+
+        Returns:
+            AMIssue ou None
+        """
+        pid = self.build_issue_pid(journal_pid=journal_pid)
+        try:
+            return AMIssue.get(pid=pid, collection=collection)
+        except AMIssue.DoesNotExist:
+            pass
+
+        candidates = AMIssue.objects.filter(
+            collection=collection,
+            pid__startswith=f"{journal_pid}{self.year}",
+            new_record__isnull=True,
+            data__isnull=False,
+        )
+        for am_issue in candidates.iterator():
+            if self._matches_am_issue_data(am_issue):
+                return am_issue
+        return None
+
+    def complete_legacy_keys(
+        self, user, collection_acron_list=None, platform_status_list=None
+    ):
+        """
+        Completa as chaves legadas (AMIssue) do Issue nas coleções do
+        periódico em que o Issue ainda não tem AMIssue:
+
+        - AMIssue existente sem Issue (ver find_am_issue): vincula ao Issue,
+          sem alterar seus dados e flags
+        - AMIssue existente de outro Issue: conflito, não altera
+        - AMIssue inexistente: cria AMIssue com allow_import_from_am=False e
+          allow_export_to_am=True, se a coleção pode ter chaves criadas no
+          core (ver platform_status_list); nas demais, deve vir da importação
+          do ArticleMeta
+
+        Args:
+            collection_acron_list: restringe às coleções informadas (opcional)
+            platform_status_list: restringe às coleções com estes
+                platform_status e cria AMIssue em todas elas. Sem ele, percorre
+                todas as coleções e cria somente nas de platform_status="new"
+
+        Returns:
+            dict: listas de {"collection", "pid", ...} em linked, created,
+            not_found e conflicts
         """
         if not self.journal:
             raise ValueError(f"{self} has no journal")
@@ -248,26 +370,41 @@ class Issue(CommonControlField, ClusterableModel):
             self.issue_pid_suffix = self.generate_issue_pid_suffix()
             self.save()
 
-        existing_collection_ids = set(
-            self.legacy_issue.values_list("collection_id", flat=True)
+        create_in = platform_status_list or ("new",)
+        result = {"linked": [], "created": [], "not_found": [], "conflicts": []}
+
+        scielo_journals = (
+            self.journal.scielojournal_set.select_related("collection")
+            .exclude(collection__isnull=True)
+            .exclude(collection__in=self.legacy_issue.values("collection_id"))
+            .exclude(issn_scielo__isnull=True)
+            .exclude(issn_scielo="")
         )
-        conflicts = []
-        for sj in self.journal.scielojournal_set.select_related("collection").filter(
-            collection__platform_status__in=(
-                platform_status_list or PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE
+        if collection_acron_list:
+            scielo_journals = scielo_journals.filter(
+                collection__acron3__in=collection_acron_list
             )
-        ).exclude(
-            collection__in=existing_collection_ids
-        ).exclude(
-            collection__isnull=True
-        ).exclude(
-            issn_scielo__isnull=True
-        ):
+        if platform_status_list:
+            scielo_journals = scielo_journals.filter(
+                collection__platform_status__in=platform_status_list
+            )
+
+        for sj in scielo_journals:
             collection = sj.collection
+            am_issue = self.find_am_issue(collection, sj.pid)
+            if am_issue:
+                item = {"collection": collection.acron3, "pid": am_issue.pid}
+                if am_issue.new_record_id is None:
+                    self.add_am_issue(user, am_issue)
+                    result["linked"].append(item)
+                elif am_issue.new_record_id != self.id:
+                    item["issue_id"] = am_issue.new_record_id
+                    result["conflicts"].append(item)
+                continue
+
             pid = self.build_issue_pid(journal_pid=sj.pid)
-            try:
-                am_issue = AMIssue.get(pid=pid, collection=collection)
-            except AMIssue.DoesNotExist:
+            item = {"collection": collection.acron3, "pid": pid}
+            if collection.platform_status in create_in:
                 AMIssue.create(
                     pid,
                     collection,
@@ -276,20 +413,10 @@ class Issue(CommonControlField, ClusterableModel):
                     allow_import_from_am=False,
                     allow_export_to_am=True,
                 )
-                continue
-
-            if am_issue.new_record_id is None:
-                self.add_am_issue(user, am_issue)
-            elif am_issue.new_record_id != self.id:
-                conflicts.append(
-                    {
-                        "collection": collection.acron3,
-                        "pid": pid,
-                        "issue_id": am_issue.new_record_id,
-                    }
-                )
-        if conflicts:
-            raise IssueLegacyKeyConflictError(self, conflicts)
+                result["created"].append(item)
+            else:
+                result["not_found"].append(item)
+        return result
 
     def mark_legacy_keys_as_managed_in_core(self, user=None):
         # Issue criado ou editado no core (formulário), nunca na importação
