@@ -449,6 +449,22 @@ class GetExtractedHTMLTest(TestCase):
         )
 
 
+    def test_html_is_sanitized(self):
+        AuthorInstructionsHTML.objects.filter(language="es").update(
+            extracted_html=(
+                '<p onclick="steal()">Normas<script>steal()</script></p>'
+                '<a href="javascript:steal()">enlace</a><iframe src="//x.org"></iframe>'
+            )
+        )
+
+        html = AuthorInstructionsHTML.get_extracted_html(self.scielo_journal, "es")
+
+        self.assertIn("Normas", html)
+        self.assertIn("enlace", html)
+        for unsafe in ("steal", "onclick", "javascript:", "<script", "<iframe"):
+            self.assertNotIn(unsafe, html)
+
+
 class CollectClassicWebsitePageHTMLTest(TestCase):
     def setUp(self):
         self.journal = Journal.objects.create(title="Apuntes")
