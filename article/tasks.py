@@ -798,6 +798,8 @@ def task_dispatch_articles(
     proc_status_list=None,
     # --- ativa article ---
     data_status_list=None,
+    # restringe article aos com erro na carga destes atributos
+    failed_attribute_list=None,
     # --- ativa article_source ---
     article_source_status_list=None,
 ):
@@ -814,6 +816,7 @@ def task_dispatch_articles(
         "auto_solve_pid_conflict": auto_solve_pid_conflict,
         "proc_status_list": proc_status_list,
         "data_status_list": data_status_list,
+        "failed_attribute_list": failed_attribute_list,
         "article_source_status_list": article_source_status_list,
     }
 
@@ -846,7 +849,10 @@ def task_dispatch_articles(
                 article_source_status_list=article_source_status_list
             ),
             builder.from_pid_provider(proc_status_list=proc_status_list),
-            builder.from_article(data_status_list=data_status_list)
+            builder.from_article(
+                data_status_list=data_status_list,
+                failed_attribute_list=failed_attribute_list,
+            ),
         )
 
         for item_iterator in item_iterators:
