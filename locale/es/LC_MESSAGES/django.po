@@ -6140,3 +6140,137 @@ msgstr "Limpiar"
 #, python-format
 msgid "Issue saved, but it could not be associated with its collections: %s"
 msgstr "Fascículo guardado, pero no fue posible asociarlo a sus colecciones: %s"
+
+# tracker.launcher e article.task_launcher
+
+msgid "Use 4 digits (YYYY)"
+msgstr "Utilice 4 dígitos (AAAA)"
+
+msgid "Run tasks"
+msgstr "Ejecutar tareas"
+
+msgid "Run"
+msgstr "Ejecutar"
+
+msgid "Scheduling…"
+msgstr "Programando…"
+
+msgid "“%(task)s” was scheduled. Follow its progress in the Event Tracker."
+msgstr "“%(task)s” fue programada. Siga su progreso en el Event Tracker."
+
+msgid "Task"
+msgstr "Tarea"
+
+msgid "Scheduled tasks"
+msgstr "Tareas programadas"
+
+msgid "Last runs"
+msgstr "Últimas ejecuciones"
+
+msgid "No runs yet"
+msgstr "Ninguna ejecución todavía"
+
+msgid "Not recorded in the Event Tracker"
+msgstr "No se registra en el Event Tracker"
+
+msgid ""
+"Each task below only selects the items and schedules the tasks that do the "
+"work (shown in grey). The scheduled tasks keep running in the background: "
+"follow them in the Event Tracker. The periodic tasks keep working as before."
+msgstr ""
+"Cada tarea de abajo solo selecciona los ítems y programa las tareas que hacen"
+" el trabajo (en gris). Las tareas programadas siguen ejecutándose en segundo "
+"plano: sígalas en el Event Tracker. Las tareas periódicas siguen funcionando "
+"como antes."
+
+msgid "continuation %(number)s"
+msgstr "continuación %(number)s"
+
+msgid "See all (%(name)s)"
+msgstr "Ver todas (%(name)s)"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Event Tracker"
+msgstr "Rastreador de eventos"
+
+msgid "None selected = all collections"
+msgstr "Ninguna seleccionada = todas las colecciones"
+
+msgid "Journal acronyms"
+msgstr "Siglas de las revistas"
+
+msgid "Comma separated. Empty = all journals"
+msgstr "Separadas por comas. Vacío = todas las revistas"
+
+msgid "Updated from"
+msgstr "Actualizados desde"
+
+msgid "Empty = since the beginning of the source"
+msgstr "Vacío = desde el inicio de la fuente"
+
+msgid "Updated until"
+msgstr "Actualizados hasta"
+
+msgid "Empty = today"
+msgstr "Vacío = hoy"
+
+msgid "OPAC URL"
+msgstr "URL del OPAC"
+
+msgid ""
+"Harvest from this OPAC instead of ArticleMeta. Empty = OPAC only for the scl "
+"collection"
+msgstr ""
+"Recolecta de este OPAC en lugar de ArticleMeta. Vacío = OPAC solo para la "
+"colección scl"
+
+msgid "Documents per page"
+msgstr "Documentos por página"
+
+msgid "Empty = default value"
+msgstr "Vacío = valor predeterminado"
+
+msgid "Last page (OPAC)"
+msgstr "Última página (OPAC)"
+
+msgid "Stop after this page. Empty = all pages"
+msgstr "Se detiene después de esta página. Vacío = todas las páginas"
+
+msgid "Timeout (seconds)"
+msgstr "Tiempo límite (segundos)"
+
+msgid "HTTP timeout of each request"
+msgstr "Tiempo límite HTTP de cada solicitud"
+
+msgid "Force update"
+msgstr "Forzar actualización"
+
+msgid "Also reprocess documents already loaded"
+msgstr "Reprocesa también los documentos ya cargados"
+
+msgid "Automatically solve PID conflicts"
+msgstr "Resolver automáticamente conflictos de PID"
+
+msgid "Export to ArticleMeta"
+msgstr "Exportar a ArticleMeta"
+
+msgid "Harvest articles"
+msgstr "Recolectar artículos"
+
+msgid ""
+"Harvests the documents from OPAC or ArticleMeta and schedules the processing "
+"of each one, up to the export to ArticleMeta."
+msgstr ""
+"Recolecta los documentos del OPAC o de ArticleMeta y programa el "
+"procesamiento de cada uno, hasta la exportación a ArticleMeta."
+
+msgid "Scope"
+msgstr "Alcance"
+
+msgid "Harvest"
+msgstr "Recolección"
+
+msgid "Processing options"
+msgstr "Opciones de procesamiento"

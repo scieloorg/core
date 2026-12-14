@@ -1,0 +1,40 @@
+{% extends "wagtailadmin/generic/form.html" %}
+{% load i18n wagtailadmin_tags %}
+
+{% block before_form %}
+    <p>{{ launchable_task.description }}</p>
+    <p class="w-text-text-meta">
+        <code>{{ launchable_task.task_path }}</code>
+        {% for child in launchable_task.children %} → <code>{{ child }}</code>{% endfor %}
+    </p>
+    {% if form.non_field_errors %}
+        <div class="help-block help-critical">{{ form.non_field_errors }}</div>
+    {% endif %}
+{% endblock %}
+
+{% block form_content %}
+    {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+    {% for section, fields in form.sections %}
+        <fieldset class="w-mb-8">
+            <legend class="w-h3">{{ section.label }}</legend>
+            {% if section.warning %}
+                <p class="help-block help-warning">
+                    {% icon name="warning" %}
+                    {{ section.warning }}
+                </p>
+            {% endif %}
+            <ul class="fields">
+                {% for field in fields %}
+                    <li>{% formattedfield field %}</li>
+                {% endfor %}
+            </ul>
+        </fieldset>
+    {% endfor %}
+{% endblock %}
+
+{% block extra_actions %}{% endblock %}
+
+{% block actions %}
+    {{ block.super }}
+    <a class="button button-secondary" href="{{ index_url }}">{% trans "Cancel" %}</a>
+{% endblock %}

@@ -378,6 +378,9 @@ class ArticleIteratorBuilder:
         timeout=None,
         opac_url=None,
         stop=None,
+        on_error=None,
+        should_stop=None,
+        checkpoint=None,
     ):
         self.user = user
         self.collection_acron_list = collection_acron_list
@@ -391,6 +394,16 @@ class ArticleIteratorBuilder:
         self.timeout = timeout
         self.opac_url = opac_url
         self.stop = stop
+        # chamada com cada problema da coleta (ver HarvestErrorsMixin)
+        self.on_error = on_error
+        # consultada antes de cada página para parar a coleta
+        # (ver ResumableHarvestMixin)
+        self.should_stop = should_stop
+        # estado de cada harvester ({chave: checkpoint}) para retomar
+        # uma coleta (ver from_harvest e get_checkpoint)
+        self.checkpoint = dict(checkpoint or {})
+        self.stopped = False
+        self._current_harvester = None
 
     # ------------------------------------------------------------------
     # from_pid_provider
@@ -519,6 +532,13 @@ class ArticleIteratorBuilder:
 
         for collection_acron in collection_acrons:
             for harvester in self._build_harvesters(collection_acron):
+                key = self.harvester_key(collection_acron, harvester)
+                state = self.checkpoint.get(key) or {}
+                if state.get("done"):
+                    continue
+                if state:
+                    harvester.resume(state)
+                self._current_harvester = (key, harvester)
                 for document in harvester.harvest_documents():
                     yield {
                         "xml_url": document["url"],
@@ -536,6 +556,29 @@ class ArticleIteratorBuilder:
                         "is_public": document.get("is_public"),
                         "document": document,
                     }
+                self.checkpoint[key] = harvester.checkpoint()
+                self._current_harvester = None
+                if harvester.stopped:
+                    # should_stop: para aqui; os demais harvesters ficam
+                    # para a continuação
+                    self.stopped = True
+                    return
+
+    @staticmethod
+    def harvester_key(collection_acron, harvester):
+        return f"{collection_acron}|{getattr(harvester, 'journal', None) or ''}"
+
+    def get_checkpoint(self):
+        """
+        Estado para retomar a coleta: harvesters terminados ficam com
+        ``{"done": True}``; o harvester em andamento, com o seu ponto de
+        retomada (ex.: from_date no OPAC, offset no ArticleMeta).
+        """
+        checkpoint = dict(self.checkpoint)
+        if self._current_harvester:
+            key, harvester = self._current_harvester
+            checkpoint[key] = harvester.checkpoint()
+        return checkpoint
 
     def _build_harvesters(self, collection_acron):
         """
@@ -555,6 +598,8 @@ class ArticleIteratorBuilder:
                 until_date=self.until_date,
                 limit=self.limit,
                 timeout=self.timeout,
+                on_error=self.on_error,
+                should_stop=self.should_stop,
             ).items()
             if value is not None
         }

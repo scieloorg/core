@@ -17,6 +17,7 @@ from core.utils.utils import _get_user
 from journal.models import Journal
 from pid_provider.models import PidProviderXML
 from researcher.models import ResearcherIdentifier
+from tracker.execution import start_resumable, task_options
 from tracker.models import UnexpectedEvent
 
 User = get_user_model()
@@ -703,7 +704,7 @@ def task_check_article_availability(
         )
 
 
-@celery_app.task(bind=True)
+@celery_app.task(**task_options())
 def task_harvest_articles(
     self,
     username=None,
@@ -719,63 +720,79 @@ def task_harvest_articles(
     timeout=None,
     opac_url=None,
     stop=None,
+    checkpoint=None,
+    parent_execution_id=None,
 ):
-    item = ""
-    params = {
-        "collection_acron_list": collection_acron_list,
-        "journal_acron_list": journal_acron_list,
-        "from_date": from_date,
-        "until_date": until_date,
-        "force_update": force_update,
-        "export_to_articlemeta": export_to_articlemeta,
-        "auto_solve_pid_conflict": auto_solve_pid_conflict,
-        "limit": limit,
-        "timeout": timeout,
-        "opac_url": opac_url,
-        "stop": stop,
-    }
+    """
+    Coleta os documentos do OPAC ou do ArticleMeta e despacha cada um para
+    ``task_process_article_pipeline``.
 
+    - A execução fica registrada no ``TaskTracker`` (ver
+      ``tracker.execution``): parâmetros, progresso, problemas encontrados e
+      resultado.
+    - Um problema numa página ou num documento é registrado e a coleta
+      continua.
+    - Retomável (ver ``tracker.execution.resumable``): ao passar do
+      orçamento de tempo, a coleta para entre duas páginas, grava o ponto de
+      parada de cada harvester (``checkpoint["harvest"]``) e agenda a
+      continuação, ligada a esta execução (``parent_execution_id``). O
+      ``SoftTimeLimitExceeded`` também gera continuação, a partir da última
+      página completa.
+    - Se a execução for interrompida (inclusive pela recusa da
+      continuação), o erro também vai para ``UnexpectedEvent`` e segue
+      adiante.
+    """
+    item = "-".join((collection_acron_list or []) + (journal_acron_list or []))
+    task_exec, resumption = start_resumable(self, locals(), item=item, reraise=True)
     try:
-        items = (collection_acron_list or []) + (journal_acron_list or [])
-        item = "-".join(items)
-        user = _get_user(self.request, username=username, user_id=user_id)
+        with resumption.running():
+            user = _get_user(self.request, username=username, user_id=user_id)
 
-        common_kwargs = {
-            "user_id": user.id,
-            "username": user.username,
-            "force_update": force_update,
-            "export_to_articlemeta": export_to_articlemeta,
-            "auto_solve_pid_conflict": auto_solve_pid_conflict,
-            "timeout": timeout,
-        }
+            common_kwargs = {
+                "user_id": user.id,
+                "username": user.username,
+                "force_update": force_update,
+                "export_to_articlemeta": export_to_articlemeta,
+                "auto_solve_pid_conflict": auto_solve_pid_conflict,
+                "timeout": timeout,
+            }
 
-        builder = ArticleIteratorBuilder(
-            user=user,
-            collection_acron_list=collection_acron_list,
-            journal_acron_list=journal_acron_list,
-            from_date=from_date,
-            until_date=until_date,
-            force_update=force_update,
-            limit=limit,
-            timeout=timeout,
-            opac_url=opac_url,
-            stop=stop,
-        )
-        item_iterator = builder.from_harvest()
+            builder = ArticleIteratorBuilder(
+                user=user,
+                collection_acron_list=collection_acron_list,
+                journal_acron_list=journal_acron_list,
+                from_date=from_date,
+                until_date=until_date,
+                force_update=force_update,
+                limit=limit,
+                timeout=timeout,
+                opac_url=opac_url,
+                stop=stop,
+                on_error=task_exec.add_exception,
+                should_stop=resumption.should_stop,
+                checkpoint=resumption.state.get("harvest"),
+            )
+            resumption.keep("harvest", builder.get_checkpoint)
 
-        for item_kwargs in item_iterator:
-            if item_kwargs is None:
-                continue
-            task_process_article_pipeline.delay(**item_kwargs, **common_kwargs)
+            for item_kwargs in builder.from_harvest():
+                if item_kwargs is None:
+                    continue
+                document = (
+                    f"{item_kwargs.get('collection_acron')} {item_kwargs.get('pid')}"
+                )
+                with task_exec.recording_errors(item=document):
+                    task_process_article_pipeline.delay(**item_kwargs, **common_kwargs)
+                    task_exec.total_processed += 1
+                resumption.step()
 
+            resumption.finish()
     except Exception as e:
-        exc_type, exc_value, exc_traceback = sys.exc_info()
         UnexpectedEvent.create(
             action="task_harvest_articles",
             item=item,
             exception=e,
-            exc_traceback=exc_traceback,
-            detail=params,
+            exc_traceback=e.__traceback__,
+            detail={**resumption.kwargs, "progress": resumption.progress()},
         )
         raise
 
