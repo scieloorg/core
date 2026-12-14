@@ -50,16 +50,24 @@ class FixSectionDataTest(TestCase):
         )
         self.assertEqual([{"c": "A01", "l": self.en, "t": "Original articles"}], result)
 
-    def test_text_without_letters_is_skipped_without_error(self):
+    def test_invalid_sections_are_kept_without_text_or_language(self):
         result = list(
             fix_section_data(
                 [
                     {"c": "A00", "l": "xx", "t": "-"},
-                    {"c": "A01", "l": "pt", "t": "Artigos"},
+                    {"c": "A01", "l": "pt", "t": " "},
+                    {"c": "A02", "l": "pt", "t": "Artigos"},
                 ]
             )
         )
-        self.assertEqual([{"c": "A01", "l": self.pt, "t": "Artigos"}], result)
+        self.assertEqual(
+            [
+                {"c": "A00", "l": None, "t": "-"},
+                {"c": "A01", "l": None, "t": None},
+                {"c": "A02", "l": self.pt, "t": "Artigos"},
+            ],
+            result,
+        )
 
     def test_journal_languages_ambiguous_text_is_repeated_for_each_language(self):
         es = Language.objects.create(creator=self.user, code2="es")
@@ -172,6 +180,13 @@ class IssueAddSectionsTest(SectionsTestMixin, TestCase):
         self.issue.add_sections(self.user, self.sections("A"), self.collection)
 
         self.assertEqual({"X", "A", "B"}, set(self.texts()))
+
+    def test_section_without_text_raises_and_removes_nothing(self):
+        self.issue.add_sections(self.user, self.sections("A", "B"), self.collection)
+        sections = self.sections("A", "C") + [{"c": "C9", "l": self.pt, "t": None}]
+        with self.assertRaises(ValueError):
+            self.issue.add_sections(self.user, sections, self.collection)
+        self.assertEqual({"A", "B", "C"}, set(self.texts()))
 
     def test_error_is_registered_by_loader_and_keeps_sections(self):
         self.issue.add_sections(self.user, self.sections("A"), self.collection)
