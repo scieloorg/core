@@ -14,10 +14,11 @@ def csv_directory_path(instance, filename):
     subdir = "csv_report_article"
     path_parts = [
         subdir,
-        instance.journal.title,
+        instance.journal.title if instance.journal else "_all_journals",
         instance.title,
-        str(instance.publication_year),
     ]
+    if instance.publication_year:
+        path_parts.append(str(instance.publication_year))
     filename_hash = hashlib.sha256(filename.encode()).hexdigest()[:10]
     path_parts.append(f"{filename_hash}.csv")
     return os.path.join(*path_parts)

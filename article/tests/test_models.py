@@ -851,6 +851,10 @@ class ArticleCheckAvailabilityTest(SimpleTestCase):
             return_value=True,
         ), patch.object(
             article,
+            "is_availability_outdated",
+            return_value=False,
+        ), patch.object(
+            article,
             "classic_available",
         ) as mock_classic_available, patch.object(
             article,

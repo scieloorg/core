@@ -6091,8 +6091,8 @@ msgid "Articles by data availability status, per year. The online publication ye
 msgstr "Artigos por status de disponibilidade de dados, por ano. O filtro de ano de publicação online se aplica ao ano em que o artigo foi publicado no site, que pode ser diferente do ano do fascículo indicado na legenda bibliográfica."
 
 #: report
-msgid "Articles by data availability status per year, with totals and percentages. Filters: collection, journal and online publication year."
-msgstr "Artigos por status de disponibilidade de dados por ano, com totais e porcentagens. Filtros: coleção, periódico e ano de publicação online."
+msgid "Articles by data availability status per year, with totals and percentages. Filters: collection, thematic area, journal and online publication year."
+msgstr "Artigos por status de disponibilidade de dados por ano, com totais e porcentagens. Filtros: coleção, área temática, periódico e ano de publicação online."
 
 #: report
 msgid "Filter"

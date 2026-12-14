@@ -100,6 +100,7 @@ def schedule_tasks(username):
     schedule_task_dispatch_articles(username, enabled)
     schedule_task_export_articles_to_articlemeta(username, enabled)
     schedule_task_fix_article_status(username, enabled)
+    schedule_task_recheck_article_availability(username, enabled)
 
     # Tarefas de issue
     schedule_export_issue_to_articlemeta(username, enabled)
@@ -224,6 +225,36 @@ def schedule_task_export_articles_to_articlemeta(username, enabled=False):
         day_of_week="*",
         hour="23",
         minute="1",
+    )
+
+
+def schedule_task_recheck_article_availability(username, enabled=False):
+    """
+    Agenda a reverificação da disponibilidade dos artigos verificados há
+    mais de ``days`` dias, com relatório (ReportCSV) dos itens indisponíveis.
+    """
+    schedule_task(
+        task="article.tasks.task_recheck_article_availability",
+        name="article.tasks.task_recheck_article_availability",
+        kwargs=dict(
+            username=username,
+            user_id=None,
+            days=30,
+            collection_acron_list=None,
+            journal_acron_list=None,
+            from_pub_year=None,
+            until_pub_year=None,
+            pub_year_list=None,
+            limit=None,
+            timeout=None,
+        ),
+        description=_("Recheck article availability and report unavailable items"),
+        priority=5,
+        enabled=enabled,
+        run_once=False,
+        day_of_week="*",
+        hour="2",
+        minute="0",
     )
 
 
