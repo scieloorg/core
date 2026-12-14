@@ -116,10 +116,14 @@ def fix_section_data(sections_data, text_languages=None):
     """
     text_languages: idiomas de texto do periódico, usados quando o idioma da
     seção está ausente ou é desconhecido
+
+    Seção sem texto ou sem idioma identificado é mantida com "t" ou "l"
+    vazio, para que Issue.add_sections a rejeite sem apagar seções.
     """
     for item in sections_data:
         section_text = (item.get("t") or "").strip()
         if not section_text:
+            yield {"c": item.get("c"), "l": None, "t": None}
             continue
         lang_code2 = item.get("l")
 
@@ -133,11 +137,9 @@ def fix_section_data(sections_data, text_languages=None):
         except (ValueError, Language.DoesNotExist):
             # idioma ausente ou desconhecido: o texto pode conter mais de um
             # idioma separados por "/" (ex.: "Artigos / Articles")
-            for text in section_text.split("/"):
-                text = text.strip()
-                if not text:
-                    continue
-                for language in detect_languages(text, text_languages):
+            texts = [text.strip() for text in section_text.split("/")]
+            for text in [text for text in texts if text] or [section_text]:
+                for language in detect_languages(text, text_languages) or [None]:
                     yield {
                         "c": item.get("c"),
                         "l": language,
