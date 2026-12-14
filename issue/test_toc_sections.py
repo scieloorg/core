@@ -2,7 +2,10 @@ from unittest.mock import patch
 
 from django.test import TestCase
 from lxml import etree
+from rest_framework.request import Request
+from rest_framework.test import APIRequestFactory
 
+from article.api.v1.serializers import ArticleSerializer
 from article.models import Article
 from article.sources.xmlsps import get_or_create_toc_sections
 from collection.models import Collection
@@ -11,7 +14,8 @@ from core.users.models import User
 from issue.articlemeta.issue_utils import fix_section_data
 from issue.articlemeta.loader import get_issue_data_from_am_issue, load_issue_sections
 from issue.formats.articlemeta_format import ArticlemetaIssueFormatter
-from issue.models import AMIssue, Issue
+from issue.models import AMIssue, Issue, TableOfContents
+from issue.tasks import task_update_issues_from_amissue
 from journal.models import Journal, SciELOJournal
 from tracker.models import UnexpectedEvent
 
@@ -169,14 +173,24 @@ class IssueAddSectionsTest(SectionsTestMixin, TestCase):
 
         self.assertEqual({"X", "A", "B"}, set(self.texts()))
 
-    def test_invalid_section_does_not_stop_others(self):
+    def test_error_is_registered_by_loader_and_keeps_sections(self):
         self.issue.add_sections(self.user, self.sections("A"), self.collection)
-        self.issue.add_sections(
-            self.user, self.sections("x" * 300, "B"), self.collection
+        with patch.object(
+            TableOfContents, "create_or_update", side_effect=ValueError("invalid")
+        ):
+            result = load_issue_sections(
+                self.user,
+                self.issue,
+                sections_data=self.sections("B"),
+                collection=self.collection,
+            )
+        self.assertFalse(result)
+        self.assertEqual(["A"], self.texts())
+        self.assertTrue(
+            UnexpectedEvent.objects.filter(
+                action="issue.articlemeta.loader.load_issue_sections"
+            ).exists()
         )
-        # a seção A não é removida porque houve falha
-        self.assertEqual({"A", "B"}, set(self.texts()))
-        self.assertTrue(UnexpectedEvent.objects.exists())
 
     def test_export_only_sections_of_the_collection(self):
         other = Collection.objects.create(creator=self.user, acron3="arg")
@@ -232,11 +246,6 @@ class GetOrCreateTocSectionsTest(SectionsTestMixin, TestCase):
 
 class ArticleSerializerTocSectionsTest(SectionsTestMixin, TestCase):
     def test_toc_sections(self):
-        from rest_framework.request import Request
-        from rest_framework.test import APIRequestFactory
-
-        from article.api.v1.serializers import ArticleSerializer
-
         self.issue.add_sections(self.user, self.sections("A", "B"), self.collection)
         article = Article.objects.create(
             creator=self.user, journal=self.journal, issue=self.issue
@@ -251,8 +260,6 @@ class ArticleSerializerTocSectionsTest(SectionsTestMixin, TestCase):
 
 class TaskUpdateIssuesFromAMIssueSectionsTest(SectionsTestMixin, TestCase):
     def test_loads_missing_sections_of_existing_issue(self):
-        from issue.tasks import task_update_issues_from_amissue
-
         SciELOJournal.objects.create(
             journal=self.journal, collection=self.collection, issn_scielo="0034-8910"
         )
