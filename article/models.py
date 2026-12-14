@@ -978,7 +978,7 @@ class Article(
                 save = True
         if save:
             self.save()
-        return self.is_public
+        return bool(self.is_public)
 
     def is_available(self, collection_acron_list=None, fmt=None, collection=None):
         return self.get_availability(
