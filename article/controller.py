@@ -621,7 +621,8 @@ class ArticleIteratorBuilder:
         """
         Estado para retomar a coleta: harvesters terminados ficam com
         ``{"done": True}``; o harvester em andamento, com o seu ponto de
-        retomada (ex.: from_date no OPAC, offset no ArticleMeta).
+        retomada (a janela de datas e a próxima página, no OPAC, ou o
+        offset, no ArticleMeta).
         """
         checkpoint = dict(self.checkpoint)
         if self._current_harvester:
