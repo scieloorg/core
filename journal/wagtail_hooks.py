@@ -8,7 +8,7 @@ from django.utils.translation import gettext_lazy as _
 from wagtail import hooks
 from wagtail.admin.filters import WagtailFilterSet
 from wagtail.admin.panels import FieldPanel
-from wagtail.snippets import widgets as wagtailsnippets_widgets
+from wagtail.admin import widgets as wagtailadmin_widgets
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import (
     CreateView,
@@ -702,7 +702,7 @@ def snippet_listing_buttons(snippet, user, next_url=None):
                 "bibliographic",
                 args=[scielo_journal.collection.acron3, scielo_journal.journal_acron],
             )
-            yield wagtailsnippets_widgets.SnippetListingButton(
+            yield wagtailadmin_widgets.Button(
                 _(f"Preview about journal"),
                 url,
                 priority=1,
