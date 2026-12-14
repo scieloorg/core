@@ -3336,6 +3336,94 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
         return self
 
 
+class Credit(models.Model):
+    """CRediT role of a ContribPerson."""
+
+    class Role(models.TextChoices):
+        CONCEPTUALIZATION = (
+            "https://credit.niso.org/contributor-roles/conceptualization/",
+            _("Conceptualization"),
+        )
+        DATA_CURATION = (
+            "https://credit.niso.org/contributor-roles/data-curation/",
+            _("Data curation"),
+        )
+        FORMAL_ANALYSIS = (
+            "https://credit.niso.org/contributor-roles/formal-analysis/",
+            _("Formal analysis"),
+        )
+        FUNDING_ACQUISITION = (
+            "https://credit.niso.org/contributor-roles/funding-acquisition/",
+            _("Funding acquisition"),
+        )
+        INVESTIGATION = (
+            "https://credit.niso.org/contributor-roles/investigation/",
+            _("Investigation"),
+        )
+        METHODOLOGY = (
+            "https://credit.niso.org/contributor-roles/methodology/",
+            _("Methodology"),
+        )
+        PROJECT_ADMINISTRATION = (
+            "https://credit.niso.org/contributor-roles/project-administration/",
+            _("Project administration"),
+        )
+        RESOURCES = (
+            "https://credit.niso.org/contributor-roles/resources/",
+            _("Resources"),
+        )
+        SOFTWARE = (
+            "https://credit.niso.org/contributor-roles/software/",
+            _("Software"),
+        )
+        SUPERVISION = (
+            "https://credit.niso.org/contributor-roles/supervision/",
+            _("Supervision"),
+        )
+        VALIDATION = (
+            "https://credit.niso.org/contributor-roles/validation/",
+            _("Validation"),
+        )
+        VISUALIZATION = (
+            "https://credit.niso.org/contributor-roles/visualization/",
+            _("Visualization"),
+        )
+        WRITING_ORIGINAL_DRAFT = (
+            "https://credit.niso.org/contributor-roles/writing-original-draft/",
+            _("Writing – original draft"),
+        )
+        WRITING_REVIEW_EDITING = (
+            "https://credit.niso.org/contributor-roles/writing-review-editing/",
+            _("Writing – review & editing"),
+        )
+
+    contrib_person = models.ForeignKey(
+        ContribPerson,
+        on_delete=models.CASCADE,
+        related_name="credits",
+        verbose_name=_("Contributor"),
+    )
+    role = models.CharField(
+        _("Role"),
+        max_length=80,
+        choices=Role.choices,
+    )
+
+    panels = [
+        AutocompletePanel("contrib_person"),
+        FieldPanel("role"),
+    ]
+
+    class Meta:
+        unique_together = [("contrib_person", "role")]
+        ordering = ["id"]
+        verbose_name = _("Credit")
+        verbose_name_plural = _("Credits")
+
+    def __str__(self):
+        return f"{self.contrib_person} - {self.get_role_display()}"
+
+
 class ArticleEvent(BaseEvent, CommonControlField, Orderable):
     """
     Registra eventos relacionados a um artigo específico.
