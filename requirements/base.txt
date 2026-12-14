@@ -129,6 +129,9 @@ tenacity==9.2.1  # https://pypi.org/project/tenacity/
 # HTTP client with browser impersonation (TLS/HTTP2 fingerprint), bypasses anti-bot 403
 curl_cffi==0.17.0  # https://pypi.org/project/curl-cffi/
 
+# HTML sanitizer for the pages collected from the classic website
+nh3==0.3.8  # https://github.com/messense/nh3
+
 # ==============================================================================
 # SCIELO SPECIFIC
 # ==============================================================================
