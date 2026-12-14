@@ -1,0 +1,53 @@
+name: Release notes
+
+# Gera o rascunho das notas de release com .github/scripts/release_notes.py.
+# Cria a release como rascunho (draft) ou atualiza o rascunho existente.
+# Uma release já publicada não é alterada: as notas ficam no resumo do job.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da nova versão (ex.: v3.17.0)"
+        required: true
+      previous_tag:
+        description: "Tag anterior (padrão: a última tag antes da nova)"
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+      PREVIOUS_TAG: ${{ inputs.previous_tag }}
+    steps:
+      - name: Checkout Code Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Generate release notes
+        run: |
+          pip install pyyaml
+          python .github/scripts/release_notes.py "$TAG" ${PREVIOUS_TAG:+--previous "$PREVIOUS_TAG"} > release-notes.md
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create or update draft release
+        run: |
+          if ! is_draft=$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null); then
+            gh release create "$TAG" --draft --title "$TAG" --target "$GITHUB_SHA" --notes-file release-notes.md
+          elif [ "$is_draft" = "true" ]; then
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            echo "::notice::A release $TAG já foi publicada e não foi alterada. As notas estão no resumo do job."
+          fi
