@@ -1,8 +1,6 @@
-import sys
-
 from django.utils.functional import cached_property
 
-from django.db import IntegrityError, models, transaction
+from django.db import IntegrityError, models
 from django.utils.translation import gettext_lazy as _
 from modelcluster.fields import ParentalKey
 from modelcluster.models import ClusterableModel
@@ -628,7 +626,6 @@ class Issue(CommonControlField, ClusterableModel):
             return
             
         keep_ids = []
-        errors = False
         for sort_order, item in enumerate(section_list):
             section_title = item.get("t")
             if not section_title:
@@ -637,39 +634,20 @@ class Issue(CommonControlField, ClusterableModel):
             if not language:
                 continue
 
-            try:
-                with transaction.atomic():
-                    toc = TableOfContents.create_or_update(
-                        user=user,
-                        issue=self,
-                        collection=collection,
-                        language=language,
-                        title=section_title,
-                        code=item.get("c"),
-                    )
-                    if toc.sort_order != sort_order:
-                        toc.sort_order = sort_order
-                        toc.updated_by = user
-                        toc.save()
-                keep_ids.append(toc.id)
-            except Exception as e:
-                # uma seção inválida (ex.: texto longo demais) não impede as demais
-                errors = True
-                exc_type, exc_value, exc_traceback = sys.exc_info()
-                UnexpectedEvent.create(
-                    exception=e,
-                    exc_traceback=exc_traceback,
-                    detail={
-                        "function": "Issue.add_sections",
-                        "issue": str(self),
-                        "collection": str(collection),
-                        "item": str(item),
-                    },
-                )
+            toc = TableOfContents.create_or_update(
+                user=user,
+                issue=self,
+                collection=collection,
+                language=language,
+                title=section_title,
+                code=item.get("c"),
+            )
+            if toc.sort_order != sort_order:
+                toc.sort_order = sort_order
+                toc.updated_by = user
+                toc.save()
+            keep_ids.append(toc.id)
 
-        if errors:
-            # na falha, mantém as seções existentes
-            return
         self.table_of_contents.filter(
             journal_toc__collection=collection,
             article__isnull=True,
