@@ -321,6 +321,10 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
         # repetiria a página (o filtro é inclusivo) ou pularia documentos
         # com o mesmo updated.
         self.page = 1
+        # total de páginas da janela, conhecido pela primeira resposta; vai
+        # no checkpoint para que a continuação, se falhar a primeira página
+        # que buscar, registre o erro e siga para as páginas seguintes
+        self.total_pages = None
         self.domain = domain
         self.collection_acron = collection_acron
         # Datas e corte do counter_dict v2:
@@ -367,8 +371,6 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
                 - source_type: 'opac'
                 - metadata: Metadados adicionais do documento
         """
-        total_pages = None
-
         # Constrói URL
         params = {
             "begin_date": self.from_date,
@@ -395,7 +397,7 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
             except SoftTimeLimitExceeded:
                 raise
             except Exception as e:
-                if total_pages is None:
+                if self.total_pages is None:
                     # sem a primeira página buscada não se sabe o total de
                     # páginas
                     self._register_error(
@@ -412,18 +414,18 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
 
             if response is not None:
                 # Define total de páginas na primeira resposta
-                if total_pages is None:
-                    total_pages = response.get("pages", 0)
-                    logging.info(f"Total pages to process: {total_pages}")
+                if self.total_pages is None:
+                    self.total_pages = response.get("pages", 0)
+                    logging.info(f"Total pages to process: {self.total_pages}")
 
                 documents = response.get("documents") or []
 
                 if not documents:
-                    if not total_pages or page >= total_pages:
+                    if not self.total_pages or page >= self.total_pages:
                         logging.info(f"No documents found on page {page}")
                         break
                     self._register_error(
-                        f"Page without documents (total pages: {total_pages})",
+                        f"Page without documents (total pages: {self.total_pages})",
                         url=url,
                         page=page,
                     )
@@ -449,10 +451,10 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
             self.page += 1
             if self.stop and self.page > self.stop:
                 break
-            if total_pages and self.page > total_pages:
-                logging.info(f"Completed all {total_pages} pages")
+            if self.total_pages and self.page > self.total_pages:
+                logging.info(f"Completed all {self.total_pages} pages")
                 break
-            if not total_pages and response is None:
+            if not self.total_pages and response is None:
                 break
 
     def _checkpoint(self):
@@ -460,6 +462,7 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
             "from_date": self.from_date,
             "until_date": self.until_date,
             "page": self.page,
+            "total_pages": self.total_pages,
         }
 
     def resume(self, state):
@@ -467,6 +470,7 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
         self.from_date = state.get("from_date") or self.from_date
         self.until_date = state.get("until_date") or self.until_date
         self.page = state.get("page") or 1
+        self.total_pages = state.get("total_pages")
 
     def _build_document(self, item):
         pid_v3 = item.get("aid") or item.get("pid_v3")
