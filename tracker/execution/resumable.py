@@ -19,7 +19,8 @@ Retomada de tasks longas após interrupção.
 - O ``SoftTimeLimitExceeded`` também gera continuação, a partir do último
   item concluído (o item em curso é refeito).
 - A continuação é recusada (a execução fica interrompida, com o motivo) se
-  não houve avanço desde o checkpoint recebido ou se passou de
+  o checkpoint não mudou desde o recebido (refazer os mesmos itens não é
+  avanço) ou se passou de
   ``RESUMABLE_TASK_MAX_CONTINUATIONS``.
 - O checkpoint é gravado no ``TaskTracker.progress`` a cada
   ``RESUMABLE_TASK_PROGRESS_INTERVAL`` itens ou 60 s, para não perder o
@@ -223,15 +224,15 @@ class Resumption:
         Agenda a continuação a partir do checkpoint e termina esta execução
         com o status "continued".
 
-        Levanta ``NotProgressingError`` se não houve avanço desde o
-        checkpoint recebido e ``MaxContinuationsError`` se o número máximo
-        de continuações foi atingido: a task deve então terminar a
-        execução como interrompida.
+        Levanta ``NotProgressingError`` se o checkpoint não mudou desde o
+        recebido (itens refeitos não contam como avanço) e
+        ``MaxContinuationsError`` se o número máximo de continuações foi
+        atingido: a task deve então terminar a execução como interrompida.
         """
         if stopped_by:
             self.stopped_by = stopped_by
         checkpoint = self.checkpoint()
-        if not self.done and checkpoint == (self.previous or {}):
+        if checkpoint == (self.previous or {}):
             raise NotProgressingError(
                 f"Stopped by {self.stopped_by} without progress since the "
                 f"checkpoint received: continuation not scheduled"
