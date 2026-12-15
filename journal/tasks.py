@@ -4,18 +4,20 @@ from io import BytesIO
 
 from PIL import Image as PilImage
 from celery import group
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
-from django.db.models import Prefetch
+from django.db.models import Count, Prefetch
 from wagtail.images.models import Image
 
 from collection.models import Collection
 from config import celery_app
 from core.utils.rename_dictionary_keys import rename_dictionary_keys
 from core.utils.utils import _get_user, fetch_data
-from journal import controller
+from journal import choices, controller
 from journal.models import (
     AMJournal,
+    AuthorInstructionsHTML,
     Journal,
     JournalLicense,
     SciELOJournal,
@@ -23,6 +25,7 @@ from journal.models import (
 from journal.sources import classic_website
 from journal.sources.am_data_extraction import extract_value
 from journal.sources.am_field_names import correspondencia_journal
+from journal.sources.classic_website_page import extract_section, fetch_pages
 from journal.sources.article_meta import (
     _register_journal_data,
     process_journal_article_meta,
@@ -698,3 +701,145 @@ def task_export_journal_to_articlemeta(
         raise
 
 
+def get_scielo_journals_queryset(
+    model,
+    collection_acron_list=None,
+    exclude_collection_acron_list=None,
+    only_missing=False,
+):
+    """
+    SciELOJournal com acrônimo e coleção ativa com domain.
+    only_missing ignora os que já têm a página de model coletada em todos os idiomas.
+    """
+    queryset = (
+        SciELOJournal.objects.filter(
+            collection__is_active=True,
+            collection__domain__isnull=False,
+            journal_acron__isnull=False,
+        )
+        .exclude(collection__domain="")
+        .exclude(journal_acron="")
+    )
+    if collection_acron_list:
+        queryset = queryset.filter(collection__acron3__in=collection_acron_list)
+    if exclude_collection_acron_list:
+        queryset = queryset.exclude(
+            collection__acron3__in=exclude_collection_acron_list
+        )
+    if only_missing:
+        complete = (
+            model.objects.filter(status=choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK)
+            .values("scielo_journal")
+            .annotate(ok_languages=Count("id"))
+            .filter(ok_languages__gte=len(choices.CLASSIC_WEBSITE_PAGE_LANGUAGES))
+            .values("scielo_journal")
+        )
+        queryset = queryset.exclude(id__in=complete)
+    return queryset
+
+
+def collect_classic_website_page_html(
+    model,
+    user_id=None,
+    username=None,
+    collection_acron_list=None,
+    exclude_collection_acron_list=None,
+    only_missing=False,
+    anchor_collection_acron_list=None,
+    base_url=None,
+):
+    """
+    Dispara uma task fetch_classic_website_page_html por SciELOJournal para
+    coletar a página model.page_name do site clássico.
+
+    Args:
+        collection_acron_list: coleções a incluir
+        exclude_collection_acron_list: coleções a excluir
+        only_missing: ignora periódicos que já têm a página coletada com sucesso
+        anchor_collection_acron_list: coleções cuja página é a nova, com a seção
+            marcada pela âncora model.anchor (ex. ["scl"]). As demais seguem o
+            recorte do site clássico.
+        base_url: host do site clássico. Vazio usa o domain da coleção.
+    """
+    anchor_collections = set(anchor_collection_acron_list or [])
+    scielo_journals = list(
+        get_scielo_journals_queryset(
+            model,
+            collection_acron_list=collection_acron_list,
+            exclude_collection_acron_list=exclude_collection_acron_list,
+            only_missing=only_missing,
+        ).values_list("id", "collection__acron3")
+    )
+    if not scielo_journals:
+        logger.warning(f"No SciELO journals found to collect {model.page_name}.htm")
+        return None
+
+    group(
+        fetch_classic_website_page_html.s(
+            model_label=model._meta.label,
+            scielo_journal_id=scielo_journal_id,
+            anchor=collection_acron in anchor_collections,
+            base_url=base_url,
+            user_id=user_id,
+            username=username,
+        )
+        for scielo_journal_id, collection_acron in scielo_journals
+    ).apply_async()
+    logger.info(
+        f"Started collecting {model.page_name}.htm for {len(scielo_journals)} SciELO journals"
+    )
+
+
+@celery_app.task(bind=True)
+def fetch_classic_website_page_html(
+    self,
+    model_label,
+    scielo_journal_id,
+    anchor=False,
+    base_url=None,
+    user_id=None,
+    username=None,
+):
+    """Coleta e grava, em model_label, a página do periódico em cada idioma."""
+    model = apps.get_model(model_label)
+    scielo_journal = SciELOJournal.objects.select_related("collection").get(
+        id=scielo_journal_id
+    )
+    saved = []
+    for result in fetch_pages(
+        base_url or scielo_journal.collection.base_url,
+        scielo_journal.journal_acron,
+        model.page_name,
+    ):
+        raw_html = result["raw_html"]
+        obj = model.record(
+            scielo_journal,
+            extracted_html=raw_html and extract_section(raw_html, anchor and model.anchor),
+            **result,
+        )
+        saved.append({"id": obj.id, "status": obj.status, "language": obj.language})
+    return saved
+
+
+@celery_app.task(bind=True)
+def collect_author_instructions_html(
+    self,
+    user_id=None,
+    username=None,
+    collection_acron_list=None,
+    exclude_collection_acron_list=None,
+    only_missing=False,
+    anchor_collection_acron_list=None,
+    base_url=None,
+):
+    """Coleta o HTML das instruções aos autores (instruc.htm). Ver collect_classic_website_page_html."""
+    collect_classic_website_page_html(
+        AuthorInstructionsHTML,
+        user_id=user_id,
+        username=username,
+        collection_acron_list=collection_acron_list,
+        exclude_collection_acron_list=exclude_collection_acron_list,
+        only_missing=only_missing,
+        anchor_collection_acron_list=anchor_collection_acron_list,
+        base_url=base_url,
+    )
