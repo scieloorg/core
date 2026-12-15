@@ -5,7 +5,7 @@ Gera o rascunho das notas de release do scieloorg/core.
 O texto tem, nesta ordem:
 - as instruções de instalação, configuração e manutenção
   (.github/release-template.md), completadas com as migrações, as variáveis
-  de ambiente, as dependências e as tarefas periódicas novas, lidas do git;
+  de ambiente e as dependências novas, lidas do git;
 - os PRs distribuídos nas categorias de .github/release.yml, pelos labels
   ou, no PR sem label, pelo título;
 - o bloco "What's Changed" e o "Full Changelog" gerados pelo GitHub.
@@ -33,13 +33,11 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "scieloorg/core")
 
 REQUIREMENTS = ("requirements/base.txt", "requirements/production.txt")
 SETTINGS = "config/settings"
-SCHEDULER = "bigbang/tasks_scheduler.py"
 
 PR_URL = re.compile(r"/pull/(\d+)\b")
 ENV_VAR = re.compile(
     r"\benv(?:\.\w+)?\(\s*[\"'](\w+)[\"'](?:\s*,\s*default\s*=\s*([^),\n]+))?"
 )
-SCHEDULE_FUNCTION = re.compile(r"^def (schedule_\w+)\(", re.MULTILINE)
 REQUIREMENT = re.compile(
     r"^(?:git\+\S+@(?P<git_version>[\w.]+)#egg=(?P<git_name>[\w.-]+)"
     r"|(?P<name>[\w.\[\]-]+)\s*(?P<op>==|>=|<=|~=|<|>)\s*(?P<version>[^\s#;]+))"
@@ -193,15 +191,6 @@ def dependency_changes(previous, ref):
     return as_list(items, "Nenhuma.")
 
 
-def new_periodic_tasks(previous, ref):
-    names = SCHEDULE_FUNCTION.findall("\n".join(changed_lines("+", previous, ref, SCHEDULER)))
-    module = SCHEDULER.removesuffix(".py").replace("/", ".")
-    return as_list(
-        (f'`from {module} import {name}; {name}("<usuário>")`' for name in names),
-        "Nenhuma.",
-    )
-
-
 def tag_exists(tag):
     return subprocess.run(
         ["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}"],
@@ -228,7 +217,6 @@ def main():
         migrations=new_migrations(previous, ref),
         settings=new_settings(previous, ref),
         dependencies=dependency_changes(previous, ref),
-        periodic_tasks=new_periodic_tasks(previous, ref),
     )
     changelog = generate_changelog(args.tag, previous, ref)
     categories = yaml.safe_load(CATEGORIES.read_text())["changelog"]["categories"]
