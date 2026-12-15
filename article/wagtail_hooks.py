@@ -7,6 +7,7 @@ from wagtail.admin.viewsets.base import ViewSet
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSet, SnippetViewSetGroup
 
+from article.choices import FAILED_ATTRIBUTES
 from article.models import (
     Article,
     ArticleExporter,
@@ -43,8 +44,9 @@ class ArticleAvailabilitySnippetViewSet(SnippetViewSet):
 
 
 class ArticleFilterSet(WagtailFilterSet):
-    failed_attributes = django_filters.CharFilter(
+    failed_attributes = django_filters.ChoiceFilter(
         label=_("Attribute with load errors"),
+        choices=FAILED_ATTRIBUTES,
         method="filter_failed_attributes",
     )
 
@@ -79,7 +81,7 @@ class ArticleSnippetViewSet(SnippetViewSet):
         "pid_v2",
         "is_classic_public",
         "is_new_public",
-        "valid",
+        "failed_attributes",
         "data_status",
         "created",
         "updated",
