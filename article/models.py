@@ -6,9 +6,11 @@ from datetime import datetime
 from functools import cached_property
 
 from django.conf import settings
+from django.contrib.postgres.indexes import GinIndex
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, models
 from django.db.models import Q, Count, Min
+from django.db.models.fields.json import KeyTransform
 from django.db.utils import DataError
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -378,6 +380,11 @@ class Article(
             models.Index(fields=["days_preprint_to_published"]),
             models.Index(fields=["days_receive_to_published"]),
             models.Index(fields=["days_receive_to_published_estimated"]),
+            # filtro por errors__failed_attributes__contains (admin e recarga)
+            GinIndex(
+                KeyTransform("failed_attributes", "errors"),
+                name="article_failed_attributes_gin",
+            ),
         ]
 
     def __unicode__(self):
@@ -385,6 +392,11 @@ class Article(
 
     def __str__(self):
         return self.sps_pkg_name or self.pid_v3 or f"{self.doi.first()}" or self.title
+
+    def failed_attributes(self):
+        return ", ".join((self.errors or {}).get("failed_attributes") or [])
+
+    failed_attributes.short_description = _("Attributes with load errors")
 
     @cached_property
     def xml_with_pre(self):
