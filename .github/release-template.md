@@ -1,60 +1,49 @@
 ## Instalação, configuração e manutenção
 
-Versão `$tag`, com as mudanças desde `$previous_tag`. Os comandos usam o `production.yml` e as variáveis de `.envs/.production/.django`. Em desenvolvimento, troque por `local.yml` e `.envs/.local/.django`, ou use os atalhos do `Makefile` (ex.: `make django_migrate`).
+Versão `$tag`, com as mudanças desde `$previous_tag`. As instruções valem para qualquer plataforma (Rancher, Kubernetes, Docker Compose etc.). Antes de começar, leia a seção **Quebra compatibilidade**.
 
-Antes de começar, leia a seção **Quebra compatibilidade**.
+A aplicação roda em uma imagem única, gerada a partir de `compose/production/django/Dockerfile`, usada por quatro serviços:
 
-### 1. Colocar o site em manutenção
+- `django` (web)
+- `celeryworker` (tarefas)
+- `celerybeat` (agendador)
+- `flower` (monitor do Celery)
+
+Ela depende de PostgreSQL, Redis e Solr. A configuração é feita por variáveis de ambiente; os nomes e os valores padrão estão em `config/settings/`, e `.envs/.production/` tem um exemplo.
+
+### 1. Preparar
+
+1. Gere e publique a imagem da tag `$tag` no registro usado pela plataforma.
+2. Revise as variáveis de ambiente novas, listadas abaixo.
+
+### 2. Colocar o site em manutenção
 
 O projeto usa o `django-maintenance-mode`, controlado pela variável `MAINTENANCE_MODE`. Com `MAINTENANCE_MODE_IGNORE_SUPERUSER=True` (padrão), os superusuários continuam acessando o site; os demais veem a página 503.
 
-1. Em `.envs/.production/.django`, defina `MAINTENANCE_MODE=True` e recrie o container do django:
+1. No serviço `django`, defina `MAINTENANCE_MODE=True` e reinicie o serviço, ainda com a imagem atual.
+2. Pare `celerybeat` e `celeryworker` (ou reduza-os a zero réplicas), para que nenhuma tarefa rode durante a migração. Antes, confira no Flower se há tarefas longas em andamento.
+3. Faça o backup do banco (ex.: `pg_dump`; a imagem do postgres do projeto tem o script `backup`).
+
+### 3. Atualizar e migrar o banco
+
+1. Troque a imagem dos quatro serviços pela da versão `$tag`. Mantenha `celerybeat` e `celeryworker` parados e o `django` em manutenção.
+2. Rode as migrações uma única vez, num container da imagem nova, com as mesmas variáveis de ambiente do `django`, e guarde a saída:
 
    ```bash
-   docker compose -f production.yml up -d --force-recreate django
+   python manage.py migrate 2>&1 | tee migrate-$tag.log
    ```
 
-2. Pare o agendador e os workers, para que nenhuma tarefa rode durante a migração. Antes, confira no Flower se há tarefas longas em andamento.
+   As migrações de dados (`RunPython`) listadas abaixo podem registrar avisos nessa saída.
 
-   ```bash
-   docker compose -f production.yml stop celerybeat celeryworker
-   ```
+### 4. Configurar
 
-3. Faça o backup do banco:
-
-   ```bash
-   docker compose -f production.yml exec postgres backup
-   ```
-
-### 2. Atualizar o código, as imagens e o banco
-
-```bash
-git fetch --tags
-git checkout $tag
-docker compose -f production.yml build
-docker compose -f production.yml run --rm django python manage.py migrate 2>&1 | tee migrate-$tag.log
-```
-
-O arquivo `migrate-$tag.log` guarda a saída do `migrate`. As migrações de dados (`RunPython`) listadas abaixo podem registrar avisos nele.
-
-### 3. Configurar
-
-- Inclua em `.envs/.production/.django` as variáveis novas listadas abaixo, se quiser um valor diferente do padrão definido em `config/settings/`.
+- Defina as variáveis novas listadas abaixo, se quiser um valor diferente do padrão.
 - Crie as tarefas periódicas novas listadas abaixo.
 
-### 4. Sair do modo de manutenção
+### 5. Sair do modo de manutenção
 
-1. Suba os serviços com a versão nova, ainda em manutenção, e confira o site e o admin como superusuário:
-
-   ```bash
-   docker compose -f production.yml up -d
-   ```
-
-2. Em `.envs/.production/.django`, defina `MAINTENANCE_MODE=False` e recrie o django:
-
-   ```bash
-   docker compose -f production.yml up -d --force-recreate django
-   ```
+1. Inicie `celerybeat` e `celeryworker` e confira o site e o admin como superusuário.
+2. No serviço `django`, defina `MAINTENANCE_MODE=False` e reinicie o serviço.
 
 ### Migrações novas
 
@@ -66,12 +55,12 @@ $settings
 
 ### Dependências atualizadas
 
-Mudanças em `requirements/base.txt` e `requirements/production.txt`. A imagem é reconstruída no passo 2.
+Mudanças em `requirements/base.txt` e `requirements/production.txt`, incluídas na imagem nova.
 
 $dependencies
 
 ### Tarefas periódicas novas
 
-Não execute o bigbang (`bigbang.tasks.task_create_tasks`) de novo: ele regrava todas as tarefas periódicas, desativadas e com os parâmetros padrão. Crie só as novas, no shell do Django (`docker compose -f production.yml run --rm django python manage.py shell`), e ative-as no admin, em Tarefas periódicas:
+Não execute o bigbang (`bigbang.tasks.task_create_tasks`) de novo: ele regrava todas as tarefas periódicas, desativadas e com os parâmetros padrão. Crie só as novas, no shell do Django (`python manage.py shell`, num container da imagem nova), e ative-as no admin, em Tarefas periódicas:
 
 $periodic_tasks
