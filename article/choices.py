@@ -36,6 +36,36 @@ DATA_STATUS_INCLUSION_LIST = [
     DATA_STATUS_DEDUPLICATED,
 ]
 
+# Atributos de Article carregados por load_article; os que tiverem erro
+# ficam em Article.errors["failed_attributes"]
+FAILED_ATTRIBUTES = [
+    (name, name)
+    for name in (
+        "journal",
+        "issue",
+        "article",
+        "pids",
+        "pub_date",
+        "license",
+        "pages",
+        "article_type",
+        "peer_review_stats",
+        "data_availability_status",
+        "languages",
+        "sections",
+        "titles",
+        "abstracts",
+        "keywords",
+        "contrib_persons",
+        "contrib_collabs",
+        "fundings",
+        "doi",
+        "related_articles",
+        "counts",
+        "legacy_keys",
+    )
+]
+
 # Data availability status constants
 DATA_AVAILABILITY_STATUS_AVAILABLE = "data-available"
 DATA_AVAILABILITY_STATUS_UPON_REQUEST = "data-available-upon-request"
