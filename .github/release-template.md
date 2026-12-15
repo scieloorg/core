@@ -23,10 +23,6 @@ Variáveis de ambiente novas (opcionais; sem elas, vale o padrão):
 
 $settings
 
-Tarefas periódicas novas: crie-as no `python manage.py shell` e ative-as no admin, em Tarefas periódicas. Não execute o bigbang de novo: ele desativa todas as tarefas periódicas.
-
-$periodic_tasks
-
 ### 4. Sair do modo de manutenção
 
 1. Inicie `celerybeat` e `celeryworker`.
