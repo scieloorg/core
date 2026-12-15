@@ -9,16 +9,16 @@ pytestmark = pytest.mark.django_db
 def test_detail(user: User):
     assert (
         reverse("users:detail", kwargs={"username": user.username})
-        == f"/users/{user.username}/"
+        == f"/pt-br/users/{user.username}/"
     )
-    assert resolve(f"/users/{user.username}/").view_name == "users:detail"
+    assert resolve(f"/pt-br/users/{user.username}/").view_name == "users:detail"
 
 
 def test_update():
-    assert reverse("users:update") == "/users/~update/"
-    assert resolve("/users/~update/").view_name == "users:update"
+    assert reverse("users:update") == "/pt-br/users/~update/"
+    assert resolve("/pt-br/users/~update/").view_name == "users:update"
 
 
 def test_redirect():
-    assert reverse("users:redirect") == "/users/~redirect/"
-    assert resolve("/users/~redirect/").view_name == "users:redirect"
+    assert reverse("users:redirect") == "/pt-br/users/~redirect/"
+    assert resolve("/pt-br/users/~redirect/").view_name == "users:redirect"
