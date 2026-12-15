@@ -4,7 +4,9 @@ Article.errors["failed_attributes"]: atributos com erro na carga do XML.
 
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
+from django.urls import reverse
 
 from article.models import Article
 from article.sources.xmlsps import FailedAttributes, add_error, load_article
@@ -96,3 +98,45 @@ class ArticleFilterSetTest(TestCase):
 
     def test_without_value(self):
         self.assertEqual({"failed-kwd", "failed-doi", "loaded"}, self.filtered(""))
+
+    def test_unknown_attribute_is_not_an_option(self):
+        filterset = ArticleFilterSet(
+            {"failed_attributes": "unknown"}, queryset=Article.objects.all()
+        )
+        self.assertFalse(filterset.is_valid())
+
+
+class ArticleFailedAttributesColumnTest(SimpleTestCase):
+    def test_lists_failed_attributes(self):
+        article = Article(errors={"failed_attributes": ["keywords", "doi"]})
+        self.assertEqual("keywords, doi", article.failed_attributes())
+
+    def test_without_failed_attributes(self):
+        self.assertEqual("", Article(errors=None).failed_attributes())
+        self.assertEqual("", Article(errors={"messages": ["ok"]}).failed_attributes())
+
+
+class ArticleAdminListTest(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = get_user_model().objects.create_superuser(
+            "admin", "admin@example.com", "password"
+        )
+        Article.objects.create(
+            pid_v3="failed-kwd", errors={"failed_attributes": ["keywords", "doi"]}
+        )
+        Article.objects.create(pid_v3="loaded", errors={"messages": ["ok"]})
+
+    def test_column_and_filter(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(
+            reverse("wagtailsnippets_article_article:list"),
+            {"failed_attributes": "keywords"},
+        )
+        self.assertEqual(200, response.status_code)
+        self.assertContains(response, "Attributes with load errors")
+        self.assertContains(response, "keywords, doi")
+        self.assertContains(response, '<option value="legacy_keys">')
+        self.assertEqual(
+            ["failed-kwd"], [obj.pid_v3 for obj in response.context["object_list"]]
+        )
