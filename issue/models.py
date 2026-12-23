@@ -1,6 +1,7 @@
 from django.utils.functional import cached_property
 
 from django.db import IntegrityError, models
+from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from modelcluster.fields import ParentalKey
 from modelcluster.models import ClusterableModel
@@ -9,7 +10,6 @@ from wagtail.fields import RichTextField
 from wagtail.models import Orderable
 from wagtailautocomplete.edit_handlers import AutocompletePanel
 
-from core.forms import CoreAdminModelForm
 from core.models import (
     BaseExporter,
     BaseLegacyRecord,
@@ -18,9 +18,13 @@ from core.models import (
     License,
     CharFieldLangMixin
 )
+from collection.choices import PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE
 from core.utils.date_utils import get_date_range
 from journal.models import Journal, JournalTableOfContents
 from location.models import City
+from .exceptions import IssueLegacyKeyConflictError
+from .forms import IssueForm
+from .panels import LegacyIssuesPanel
 from .utils.extract_digits import _get_digits
 from tracker.models import UnexpectedEvent
 
@@ -50,6 +54,7 @@ class AMIssue(BaseLegacyRecord):
     class Meta:
         verbose_name = _("Legacy issue")
         verbose_name_plural = _("Legacy issues")
+        unique_together = [("collection", "pid")]
         indexes = [
             models.Index(
                 fields=[
@@ -58,14 +63,29 @@ class AMIssue(BaseLegacyRecord):
             ),
         ]
 
-    panels = [
-        AutocompletePanel("collection"),
-        FieldPanel("pid"),
+    # collection e pid são definidos somente pelo sistema (importação do
+    # ArticleMeta ou geração automática); campos read_only são excluídos
+    # do form, então o usuário não os altera na criação nem na edição.
+    panels_legacy_issue = [
+        AutocompletePanel("collection", read_only=True),
+        FieldPanel("pid", read_only=True),
+        FieldPanel("allow_import_from_am"),
+        FieldPanel("allow_export_to_am"),
         FieldPanel("status"),
+    ]
+
+    panels_articlemeta = [
         FieldPanel("processing_date"),
         FieldPanel("url"),
         FieldPanel("data", read_only=True),
     ]
+
+    edit_handler = TabbedInterface(
+        [
+            ObjectList(panels_legacy_issue, heading=_("Legacy issue")),
+            ObjectList(panels_articlemeta, heading=_("ArticleMeta")),
+        ]
+    )
 
 
 class Issue(CommonControlField, ClusterableModel):
@@ -116,7 +136,7 @@ class Issue(CommonControlField, ClusterableModel):
     def autocomplete_label(self):
         return str(self)
 
-    base_form_class = CoreAdminModelForm
+    base_form_class = IssueForm
 
     panels_issue = [
         AutocompletePanel("journal"),
@@ -155,6 +175,32 @@ class Issue(CommonControlField, ClusterableModel):
             ObjectList(panels_operation, heading=_("Operation")),
             ObjectList(panels_bibl, heading=_("Bibliographic Strip")),
             ObjectList(panels_table_of_contents, heading=_("Sections")),
+        ]
+    )
+
+    # Usado somente na edição (IssueEditView): journal, volume, number e
+    # supplement ficam somente leitura (campos read_only são excluídos do
+    # form, então não são alterados no POST) e a aba Collections lista os
+    # AMIssue vinculados.
+    panels_issue_for_update = [
+        AutocompletePanel("journal", read_only=True),
+        FieldPanel("volume", read_only=True),
+        FieldPanel("number", read_only=True),
+        FieldPanel("supplement", read_only=True),
+        InlinePanel("issue_title", label=_("Issue title")),
+    ]
+
+    panels_collections = [
+        LegacyIssuesPanel(heading=_("Legacy issues")),
+    ]
+
+    edit_handler_for_update = TabbedInterface(
+        [
+            ObjectList(panels_issue_for_update, heading=_("Issue")),
+            ObjectList(panels_operation, heading=_("Operation")),
+            ObjectList(panels_bibl, heading=_("Bibliographic Strip")),
+            ObjectList(panels_table_of_contents, heading=_("Sections")),
+            ObjectList(panels_collections, heading=_("Collections")),
         ]
     )
 
@@ -213,43 +259,198 @@ class Issue(CommonControlField, ClusterableModel):
             return f"{self.journal.title} {issue_folder} [{self.journal.collection_acrons}]"
         return f"{issue_folder}"
 
-    def create_legacy_keys(self, user=None, force_update=None):
-        if not force_update:
-            if self.legacy_issue.count() == self.journal.scielojournal_set.count():
-                return
+    def create_legacy_keys(self, user, platform_status_list=None):
+        """
+        Cria AMIssue (collection, pid) para Issue criado no core, que NÃO
+        existe no ArticleMeta.
 
+        Chamado na criação do Issue pelo formulário e, para coleções "new",
+        na criação das chaves legadas do Article (Issue criado pelo XML).
+        Nos demais fluxos (exportação), AMIssue deve ser apenas consultado
+        (get_legacy_keys).
+
+        Equivale a complete_legacy_keys restrito às coleções com
+        platform_status em platform_status_list (default:
+        PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE; as demais recebem
+        AMIssue pela importação do ArticleMeta).
+
+        Raises:
+            IssueLegacyKeyConflictError: (collection, pid) já pertence a outro
+                Issue (as chaves sem conflito são criadas)
+        """
+        result = self.complete_legacy_keys(
+            user,
+            platform_status_list=(
+                platform_status_list or PLATFORM_STATUS_WITH_LEGACY_KEYS_CREATED_IN_CORE
+            ),
+        )
+        if result["conflicts"]:
+            raise IssueLegacyKeyConflictError(self, result["conflicts"])
+        return result
+
+    def _matches_am_issue_data(self, am_issue):
+        """
+        Compara volume, number e supplement do Issue com os dados do
+        ArticleMeta registrados no AMIssue (sem coletar dados)
+        """
+        # Evita importacao circular
+        from issue.articlemeta.loader import get_issue_data_from_am_issue
+
+        try:
+            am_data = get_issue_data_from_am_issue(am_issue)
+        except Exception:
+            return False
+
+        def norm(value):
+            return (str(value).strip() or None) if value is not None else None
+
+        return all(
+            norm(am_data.get(name)) == norm(getattr(self, name))
+            for name in ("volume", "number", "supplement")
+        )
+
+    def find_am_issue(self, collection, journal_pid):
+        """
+        Busca, na coleção, o AMIssue que corresponde a este Issue:
+
+        1. pelo pid (journal_pid + year + issue_pid_suffix), vinculado ou não
+           a algum Issue
+        2. senão, entre os AMIssue sem Issue, com dados do ArticleMeta e pid
+           iniciado por journal_pid + year, o que tem os mesmos volume,
+           number e supplement (o sufixo do pid gerado no core pode ser
+           diferente do sufixo do ArticleMeta)
+
+        Returns:
+            AMIssue ou None
+        """
+        pid = self.build_issue_pid(journal_pid=journal_pid)
+        try:
+            return AMIssue.get(pid=pid, collection=collection)
+        except AMIssue.DoesNotExist:
+            pass
+
+        candidates = AMIssue.objects.filter(
+            collection=collection,
+            pid__startswith=f"{journal_pid}{self.year}",
+            new_record__isnull=True,
+            data__isnull=False,
+        )
+        for am_issue in candidates.iterator():
+            if self._matches_am_issue_data(am_issue):
+                return am_issue
+        return None
+
+    def complete_legacy_keys(
+        self, user, collection_acron_list=None, platform_status_list=None
+    ):
+        """
+        Completa as chaves legadas (AMIssue) do Issue nas coleções do
+        periódico em que o Issue ainda não tem AMIssue:
+
+        - AMIssue existente sem Issue (ver find_am_issue): vincula ao Issue,
+          sem alterar seus dados e flags
+        - AMIssue existente de outro Issue: conflito, não altera
+        - AMIssue inexistente: cria AMIssue com allow_import_from_am=False e
+          allow_export_to_am=True, se a coleção pode ter chaves criadas no
+          core (ver platform_status_list); nas demais, deve vir da importação
+          do ArticleMeta
+
+        Args:
+            collection_acron_list: restringe às coleções informadas (opcional)
+            platform_status_list: restringe às coleções com estes
+                platform_status e cria AMIssue em todas elas. Sem ele, percorre
+                todas as coleções e cria somente nas de platform_status="new"
+
+        Returns:
+            dict: listas de {"collection", "pid", ...} em linked, created,
+            not_found e conflicts
+        """
+        if not self.journal:
+            raise ValueError(f"{self} has no journal")
         if not self.issue_pid_suffix:
             self.issue_pid_suffix = self.generate_issue_pid_suffix()
             self.save()
 
-        for sj in self.journal.scielojournal_set.all():
-            pid = f"{sj.issn_scielo}{self.year}{self.issue_pid_suffix}"
-            am_issue = AMIssue.create_or_update(
-                pid, sj.collection, None, user, status="done", new_record=self
+        create_in = platform_status_list or ("new",)
+        result = {"linked": [], "created": [], "not_found": [], "conflicts": []}
+
+        scielo_journals = (
+            self.journal.scielojournal_set.select_related("collection")
+            .exclude(collection__isnull=True)
+            .exclude(collection__in=self.legacy_issue.values("collection_id"))
+            .exclude(issn_scielo__isnull=True)
+            .exclude(issn_scielo="")
+        )
+        if collection_acron_list:
+            scielo_journals = scielo_journals.filter(
+                collection__acron3__in=collection_acron_list
+            )
+        if platform_status_list:
+            scielo_journals = scielo_journals.filter(
+                collection__platform_status__in=platform_status_list
             )
 
-    def get_legacy_keys(self, collection_acron_list=None, is_active=None):
-        params = {}
-        if collection_acron_list:
-            params["collection__acron3__in"] = collection_acron_list
-        if is_active:
-            params["collection__is_active"] = bool(is_active)
-        data = {}
-        for item in self.legacy_issue.filter(**params):
-            data[item.collection.acron3] = item.legacy_keys
-        if not data:
-            UnexpectedEvent.create(
-                exception=ValueError("No legacy keys found for issue"),
-                detail={
-                    "operation": "Issue.get_legacy_keys",
-                    "issue": str(self),
-                    "collection_acron_list": collection_acron_list,
-                    "is_active": is_active,
-                    "params": params,
-                    "legacy_issue_count": self.legacy_issue.count(),
-                },
-            )
-        return list(data.values())
+        for sj in scielo_journals:
+            collection = sj.collection
+            am_issue = self.find_am_issue(collection, sj.pid)
+            if am_issue:
+                item = {"collection": collection.acron3, "pid": am_issue.pid}
+                if am_issue.new_record_id is None:
+                    self.add_am_issue(user, am_issue)
+                    result["linked"].append(item)
+                elif am_issue.new_record_id != self.id:
+                    item["issue_id"] = am_issue.new_record_id
+                    result["conflicts"].append(item)
+                continue
+
+            pid = self.build_issue_pid(journal_pid=sj.pid)
+            item = {"collection": collection.acron3, "pid": pid}
+            if collection.platform_status in create_in:
+                AMIssue.create(
+                    pid,
+                    collection,
+                    user=user,
+                    new_record=self,
+                    allow_import_from_am=False,
+                    allow_export_to_am=True,
+                )
+                result["created"].append(item)
+            else:
+                result["not_found"].append(item)
+        return result
+
+    def mark_legacy_keys_as_managed_in_core(self, user=None):
+        # Issue criado ou editado no core (formulário), nunca na importação
+        return AMIssue.mark_as_managed_in_core(self.legacy_issue.all(), user)
+
+    def build_issue_pid(self, journal_pid):
+        """
+        Build the PID for the issue: journal_pid + year + issue_pid_suffix.
+
+        Raises:
+            ValueError: If journal_pid, year or issue_pid_suffix is missing.
+        """
+        if not journal_pid:
+            raise ValueError("Issue.build_issue_pid requires: journal_pid")
+        if not self.year:
+            raise ValueError("Issue.build_issue_pid requires: year")
+        if not self.issue_pid_suffix:
+            raise ValueError("Issue.build_issue_pid requires: issue_pid_suffix")
+        return f"{journal_pid}{self.year}{self.issue_pid_suffix}"
+
+    def get_legacy_keys(self, collection_acron_list=None, is_active=None, allow_export_to_am=None):
+        """
+        Raises:
+            LegacyKeysNotFoundError, LegacyKeysExportNotAllowedError
+            (ver BaseLegacyRecord.select_legacy_keys)
+        """
+        return AMIssue.select_legacy_keys(
+            self,
+            self.legacy_issue,
+            collection_acron_list=collection_acron_list,
+            is_active=is_active,
+            allow_export_to_am=allow_export_to_am,
+        )
 
     def select_collections(self, collection_acron_list=None, is_activate=None):
         if not self.journal:
@@ -544,19 +745,28 @@ class Issue(CommonControlField, ClusterableModel):
             user: Usuário responsável pela operação
             section_list: Lista de dicionários com dados das seções
             collection: Coleção associada ao journal
+
+        A ordem de section_list é registrada em sort_order. As seções da
+        coleção que não estão em section_list são removidas, exceto as
+        vinculadas a artigos.
+
+        Raises:
+            ValueError: se alguma seção não tem texto ou idioma; as seções
+            válidas são gravadas, mas nenhuma é removida
         """
         if not section_list:
             return
             
-        for item in section_list:
+        keep_ids = []
+        invalid = []
+        for sort_order, item in enumerate(section_list):
             section_title = item.get("t")
-            if not section_title:
-                continue
             language = item.get("l")
-            if not language:
+            if not section_title or not language:
+                invalid.append(item)
                 continue
 
-            TableOfContents.create_or_update(
+            toc = TableOfContents.create_or_update(
                 user=user,
                 issue=self,
                 collection=collection,
@@ -564,6 +774,18 @@ class Issue(CommonControlField, ClusterableModel):
                 title=section_title,
                 code=item.get("c"),
             )
+            if toc.sort_order != sort_order:
+                toc.sort_order = sort_order
+                toc.updated_by = user
+                toc.save()
+            keep_ids.append(toc.id)
+
+        if invalid:
+            raise ValueError(f"Sections without text or language: {invalid}")
+        self.table_of_contents.filter(
+            journal_toc__collection=collection,
+            article__isnull=True,
+        ).exclude(id__in=keep_ids).delete()
 
     def add_bibliographic_strips(self, user, bibliographic_strips_data):
         """
@@ -638,9 +860,6 @@ class Issue(CommonControlField, ClusterableModel):
             self.issue_folder = self.generate_issue_folder()
             
         super().save(*args, **kwargs)
-        
-        if self.journal:  # Só cria se tiver journal associado
-            self.create_legacy_keys(user=self.creator, force_update=True)
 
     def generate_issue_pid_suffix(self):
         return str(self.generate_order()).zfill(4)
@@ -840,6 +1059,7 @@ class TableOfContents(Orderable, CommonControlField):
         verbose_name = _("Table of Contents")
         verbose_name_plural = _("Table of Contents")
         unique_together = [("issue", "journal_toc")]
+        ordering = ["sort_order"]
     
     def __str__(self):
         return f"{self.issue} - {self.journal_toc}"
@@ -853,7 +1073,28 @@ class TableOfContents(Orderable, CommonControlField):
         title = title.strip()
         if issue.table_of_contents is None:
             raise cls.DoesNotExist("TableOfContents.get_items_by_title requires valid issue")
-        return cls.objects.filter(issue=issue, journal_toc__text__iexact=title).order_by("sort_order")
+        items = cls.objects.filter(issue=issue, journal_toc__text__iexact=title)
+        if not items.exists():
+            items = cls.objects.filter(cls.get_query_by_v49_title(issue, title), issue=issue)
+        return items.order_by("sort_order")
+
+    @staticmethod
+    def get_query_by_v49_title(issue, title):
+        """
+        Entrada do v49 com texto em mais de um idioma, gravada por parte
+        (ex.: "Artigos / Articles"): busca as partes pelo código da entrada
+        """
+        query = Q(pk__in=[])
+        for am_issue in AMIssue.objects.filter(new_record=issue, data__issue__has_key="v49"):
+            for item in am_issue.data["issue"]["v49"]:
+                text = (item.get("t") or "").strip()
+                if text.lower() == title.lower():
+                    query |= Q(
+                        journal_toc__collection=am_issue.collection,
+                        journal_toc__code=item.get("c"),
+                        journal_toc__text__in=[part.strip() for part in text.split("/")],
+                    )
+        return query
     
     @classmethod
     def get(cls, issue, journal_toc=None, collection=None, language=None, title=None, code=None):

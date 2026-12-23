@@ -1,12 +1,17 @@
-from django.http import HttpResponseRedirect
 from django.utils.translation import gettext_lazy as _
-from wagtail import hooks
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSetGroup
 
 from config.menu import get_menu_order
-from core.views import CommonControlFieldViewSet
-from pid_provider.models import XMLVersion, FixPidV2, OtherPid, PidProviderConfig, PidProviderXML
+from core.viewsets import CommonControlFieldViewSet
+from pid_provider.models import (
+    FixPidV2,
+    OtherPid,
+    PidProviderConfig,
+    PidProviderXML,
+    PidProviderXMLRegistration,
+    XMLVersion,
+)
 
 
 class PidProviderXMLViewSet(CommonControlFieldViewSet):
@@ -178,6 +183,39 @@ class XMLVersionViewSet(CommonControlFieldViewSet):
         "available_since",
     )
 
+class PidProviderXMLRegistrationViewSet(CommonControlFieldViewSet):
+    model = PidProviderXMLRegistration
+    icon = "doc-empty-inverse"
+    menu_label = _("PID Registration Events")
+    menu_name = "pid_provider_xml_registration"
+
+    # ordenação na listagem
+    ordering = ["-created"]
+
+    # colunas da listagem
+    list_display = (
+        "pkg_name",
+        "event_status",
+        "pid_provider_xml",
+        "created",
+    )
+
+    # filtros laterais
+    list_filter = ("event_status", "created")
+
+    # busca
+    search_fields = ("pkg_name", "pid_provider_xml__v2", "pid_provider_xml__v3")
+
+    # paginação (tabela cresce em volume)
+    list_per_page = 50
+
+    def get_queryset(self, request):
+        # super = CommonControlFieldViewSet
+        queryset = super().get_queryset(request)
+        if queryset is None:
+            queryset = self.model._default_manager.all()
+        return queryset.select_related("pid_provider_xml")
+
 
 # Grupo de ViewSets
 class PidProviderViewSetGroup(SnippetViewSetGroup):
@@ -190,6 +228,7 @@ class PidProviderViewSetGroup(SnippetViewSetGroup):
         FixPidV2ViewSet,
         PidProviderConfigViewSet,
         XMLVersionViewSet,
+        PidProviderXMLRegistrationViewSet,
     )
 
 

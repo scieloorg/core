@@ -1,7 +1,13 @@
+import django_filters
+from django.urls import reverse
+from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
+from wagtail.admin.filters import WagtailFilterSet
+from wagtail.admin.viewsets.base import ViewSet
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSet, SnippetViewSetGroup
 
+from article.choices import FAILED_ATTRIBUTES
 from article.models import (
     Article,
     ArticleExporter,
@@ -13,6 +19,7 @@ from article.models import (
     ArticlePeerReviewStats
 )
 from config.menu import get_menu_order
+from core.viewsets import LegacyRecordSnippetViewSet
 
 
 class ArticleAvailabilitySnippetViewSet(SnippetViewSet):
@@ -36,6 +43,32 @@ class ArticleAvailabilitySnippetViewSet(SnippetViewSet):
 # register_snippet(ArticleAvailabilitySnippetViewSet)
 
 
+class ArticleFilterSet(WagtailFilterSet):
+    failed_attributes = django_filters.ChoiceFilter(
+        label=_("Attribute with load errors"),
+        choices=FAILED_ATTRIBUTES,
+        method="filter_failed_attributes",
+    )
+
+    class Meta:
+        model = Article
+        fields = [
+            "is_public",
+            "is_classic_public",
+            "is_new_public",
+            "data_status",
+            "valid",
+            "journal__scielojournal__collection",
+            "article_type",
+            "data_availability_status",
+        ]
+
+    def filter_failed_attributes(self, queryset, name, value):
+        if not value:
+            return queryset
+        return queryset.filter(errors__failed_attributes__contains=[value])
+
+
 class ArticleSnippetViewSet(SnippetViewSet):
     model = Article
     menu_label = _("Article")
@@ -48,21 +81,12 @@ class ArticleSnippetViewSet(SnippetViewSet):
         "pid_v2",
         "is_classic_public",
         "is_new_public",
-        "valid",
+        "failed_attributes",
         "data_status",
         "created",
         "updated",
     )
-    list_filter = [
-        "is_public",
-        "is_classic_public",
-        "is_new_public",
-        "data_status",
-        "valid",
-        "journal__scielojournal__collection",
-        "article_type",
-        "data_availability_status",
-    ]
+    filterset_class = ArticleFilterSet
     search_fields = (
         "titles__plain_text",
         "pid_v2",
@@ -135,24 +159,25 @@ class ArticleSourceSnippetViewSet(SnippetViewSet):
     menu_order = 200
 
     list_display = [
-        "am_article",
-        "pid_provider_xml",
+        "pid",
+        "collection",
         "status",
         "source_date",
         "updated",
     ]
     list_filter = [
         "status",
-        "am_article__collection",
+        "collection",
+
     ]
-    search_fields = ["url", "pid_provider_xml__v3", "am_article__collection__acron3"]
-    ordering = ["-updated"]
+    search_fields = ["pid_provider_xml__v3", "pid"]
+    ordering = ["-source_date"]
     list_per_page = 25
 
 
 # register_snippet(ArticleSourceSnippetViewSet)
 
-class AMArticleSnippetViewSet(SnippetViewSet):
+class AMArticleSnippetViewSet(LegacyRecordSnippetViewSet):
     """ViewSet for AMArticle (Legacy Article) snippets"""
     
     model = AMArticle
@@ -165,11 +190,15 @@ class AMArticleSnippetViewSet(SnippetViewSet):
         "collection",
         "new_record",
         "status",
+        "allow_import_from_am",
+        "allow_export_to_am",
         "processing_date",
         "updated",
     ]
     list_filter = [
         "status",
+        "allow_import_from_am",
+        "allow_export_to_am",
         "collection",
         "processing_date",
     ]
@@ -222,6 +251,17 @@ class ArticlePeerReviewStatsSnippetViewSet(SnippetViewSet):
     list_per_page = 25
 
 
+class VisualElementTotalsViewSet(ViewSet):
+    name = "visual_element_totals"
+    icon = "table"
+    menu_label = _("Figure, Table and Equation Counts")
+    add_to_admin_menu = False
+
+    @cached_property
+    def menu_url(self):
+        return reverse("visual_element_totals")
+
+
 class ArticleSnippetViewSetGroup(SnippetViewSetGroup):
     menu_label = _("Articles")
     menu_icon = "folder-open-inverse"
@@ -235,6 +275,7 @@ class ArticleSnippetViewSetGroup(SnippetViewSetGroup):
         ArticleSourceSnippetViewSet,
         AMArticleSnippetViewSet,
         ArticlePeerReviewStatsSnippetViewSet,
+        VisualElementTotalsViewSet,
     )
 
 

@@ -220,10 +220,12 @@ def fetch_and_process_journal_logo(
             except Exception:
                 pass
         
-        logo_filename = f"{journal_acron}_logo{correct_ext}"
+        # O acrônimo se repete entre coleções; a imagem precisa ser única por coleção.
+        logo_title = f"{collection.acron3}_{journal_acron}"
+        logo_filename = f"{logo_title}_logo{correct_ext}"
 
         img_wagtail, created = Image.objects.get_or_create(
-            title=journal_acron,
+            title=logo_title,
             defaults={
                 "file": ContentFile(img_bytes.read(), name=logo_filename),
             },
@@ -312,9 +314,10 @@ def load_license_of_use_in_journal(
     if issn_scielo:
         params["pid"] = issn_scielo
 
-    journals = AMJournal.objects.filter(**params)
+    # AMJournal que não aceita dados do ArticleMeta não atualiza Journal
+    journals = AMJournal.objects.filter(**params).exclude(allow_import_from_am=False)
     for journal in journals:
-        if scielo_issn := journal.scielo_issn:
+        if scielo_issn := journal.pid:
             if journal.data:
                 license_data = extract_value(
                     rename_dictionary_keys(journal.data, correspondencia_journal).get(
@@ -467,7 +470,8 @@ def task_replace_institution_by_raw_institution(
         processed_count = 0
         error_count = 0
         
-        for am_journal in AMJournal.objects.filter(**params).iterator():
+        # AMJournal que não aceita dados do ArticleMeta não atualiza Journal
+        for am_journal in AMJournal.objects.filter(**params).exclude(allow_import_from_am=False).iterator():
             try:
                 # Extract data from AMJournal
                 data = am_journal.data

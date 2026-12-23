@@ -85,6 +85,19 @@ class ContribPersonSerializer(serializers.ModelSerializer):
         ]
 
 
+class CreditSerializer(serializers.ModelSerializer):
+    role_label = serializers.CharField(source="get_role_display", read_only=True)
+    contrib_person = ContribPersonSerializer(read_only=True)
+
+    class Meta:
+        model = models.Credit
+        fields = [
+            "role",
+            "role_label",
+            "contrib_person",
+        ]
+
+
 class ArticleSerializer(serializers.ModelSerializer):
     journal = JournalSerializer(many=False, read_only=True)
     publisher = SponsorSerializer(many=True, read_only=True)
@@ -95,7 +108,7 @@ class ArticleSerializer(serializers.ModelSerializer):
     contrib_collabs = ContribCollabSerializer(many=True, read_only=True)
     languages = LanguageSerializer(many=True, read_only=True)
     fundings = FundingsSerializer(many=True, read_only=True)
-    toc_sections = TableOfContentsSerializer(many=True, read_only=True)
+    toc_sections = TableOfContentsSerializer(source="sections", many=True, read_only=True)
     license = LicenseSerializer(many=False, read_only=True)
     license_statements = LicenseStatementSerializer(many=True, read_only=True)
     issue = IssueSerializer(many=False, read_only=True)

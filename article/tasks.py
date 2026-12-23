@@ -5,7 +5,9 @@ from django.contrib.auth import get_user_model
 from django.utils.translation import gettext_lazy as _
 
 from article import controller
+from article.controller import ArticleIteratorBuilder
 from article.models import Article, ArticleFormat, ArticleSource, AMArticle
+from article.report import unavailable_items
 from article.sources.preprint import harvest_preprints
 from article.sources.xmlsps import load_article
 from collection.models import Collection
@@ -16,6 +18,7 @@ from core.utils.utils import _get_user
 from journal.models import Journal
 from pid_provider.models import PidProviderXML
 from researcher.models import ResearcherIdentifier
+from tracker.execution import start_resumable, task_options
 from tracker.models import UnexpectedEvent
 
 User = get_user_model()
@@ -128,7 +131,6 @@ def task_convert_xml_to_other_formats_for_articles(
         user = _get_user(self.request, username, user_id)
 
         for item in Article.objects.filter(sps_pkg_name__isnull=False).iterator():
-            logging.info(item.pid_v3)
             try:
                 convert_xml_to_other_formats.apply_async(
                     kwargs={
@@ -204,7 +206,6 @@ def convert_xml_to_other_formats(
         done = True
     except ArticleFormat.DoesNotExist:
         done = False
-    logging.info(f"Done {done}")
 
     if not done or force_update:
         ArticleFormat.generate_formats(user, article=article)
@@ -250,7 +251,7 @@ def transfer_license_statements_fk_to_article_license(
         if not instance.license and first.data:
             data = first.data
             instance.license = License.create_or_update(user, license_type=data.get("license_type"), version=data.get("license_version"))
-            
+
         if not instance.license:
             continue
         instance.updated_by = user
@@ -260,7 +261,6 @@ def transfer_license_statements_fk_to_article_license(
         Article.objects.bulk_update(
             articles_to_update, ["license", "updated_by"]
         )
-        logging.info("The license of model Articles have been updated")
 
 
 def get_researcher_identifier_unnormalized():
@@ -303,7 +303,6 @@ def normalize_stored_email(
         - Identifica e-mails com formato inválido usando regex
         - Aplica normalização através de extracts_normalized_email
         - Executa bulk_update para otimizar performance em lotes
-        - Registra logs de processamento
 
     Examples:
         # Executar normalização de e-mails
@@ -372,7 +371,6 @@ def task_export_articles_to_articlemeta(
     Side Effects:
         - Exporta múltiplos artigos para ArticleMeta
         - Atualiza status de exportação dos artigos
-        - Registra logs de processamento
         - Registra UnexpectedEvent em caso de erro
 
     Examples:
@@ -407,17 +405,18 @@ def task_export_articles_to_articlemeta(
             days_to_go_back=days_to_go_back,
             force_update=force_update,
         )
-        
+
         return result
-        
+
     except Exception as e:
         exc_type, exc_value, exc_traceback = sys.exc_info()
-        
+
         UnexpectedEvent.create(
+            action="task_export_articles_to_articlemeta",
+            item="",
             exception=e,
             exc_traceback=exc_traceback,
             detail={
-                "task": "task_export_articles_to_articlemeta",
                 "collection_acron_list": collection_acron_list,
                 "journal_acron_list": journal_acron_list,
                 "year_of_publication": year_of_publication,
@@ -432,7 +431,7 @@ def task_export_articles_to_articlemeta(
                 "task_id": self.request.id if hasattr(self.request, 'id') else None,
             },
         )
-        
+
         # Re-raise para que o Celery possa tratar a exceção adequadamente
         raise
 
@@ -466,7 +465,6 @@ def task_export_article_to_articlemeta(
     Side Effects:
         - Exporta artigo específico para ArticleMeta
         - Atualiza status de exportação do artigo
-        - Registra logs de processamento
         - Registra UnexpectedEvent em caso de erro
 
     Raises:
@@ -484,6 +482,8 @@ def task_export_article_to_articlemeta(
         - Utiliza controller.export_article_to_articlemeta internamente
         - Requer que o artigo exista na base local antes da exportação
     """
+    item = pid_v3 or ""
+
     try:
         if not pid_v3:
             raise ValueError("task_export_article_to_articlemeta requires pid_v3")
@@ -493,6 +493,7 @@ def task_export_article_to_articlemeta(
             valid=True,
             is_classic_public=True,
         )
+        item = str(article)
 
         user = _get_user(self.request, username=username, user_id=user_id)
 
@@ -504,13 +505,16 @@ def task_export_article_to_articlemeta(
         )
     except Article.DoesNotExist as exception:
         return False
+
     except Exception as exception:
         exc_type, exc_value, exc_traceback = sys.exc_info()
         UnexpectedEvent.create(
+            action="article.tasks.task_export_article_to_articlemeta",
+            item=item,
             exception=exception,
             exc_traceback=exc_traceback,
             detail={
-                "task": "article.tasks.task_export_article_to_articlemeta",
+                "collection_acron_list": collection_acron_list,
                 "pid_v3": pid_v3,
                 "force_update": force_update,
             },
@@ -683,7 +687,13 @@ def task_check_article_availability(
     try:
         user = _get_user(self.request, username, user_id)
         article = Article.objects.get(id=article_id)
-        article.check_availability(user)
+        for collection in _select_article_collections(article, collection_acron_list):
+            article.check_availability(
+                user,
+                force_update=force_update,
+                timeout=timeout,
+                collection=collection,
+            )
     except Exception as exception:
         logging.exception(f"Error processing article ID {article_id}: {str(exception)}")
         exc_type, exc_value, exc_traceback = sys.exc_info()
@@ -699,6 +709,159 @@ def task_check_article_availability(
                 "force_update": force_update,
             },
         )
+
+
+@celery_app.task(bind=True)
+def task_recheck_article_availability(
+    self,
+    username=None,
+    user_id=None,
+    days=30,
+    collection_acron_list=None,
+    journal_acron_list=None,
+    from_pub_year=None,
+    until_pub_year=None,
+    pub_year_list=None,
+    limit=None,
+    timeout=None,
+):
+    """
+    Verifica novamente a disponibilidade dos artigos cuja verificação (por
+    coleção) foi feita há mais de ``days`` dias e gera um relatório (CSV em
+    ReportCSV) das URLs indisponíveis dos itens verificados.
+
+    Args:
+        days: idade mínima, em dias, da verificação a refazer
+        collection_acron_list / journal_acron_list: filtros opcionais
+        from_pub_year / until_pub_year: intervalo (inclusivo) do ano de
+            publicação do artigo (Article.pub_date_year)
+        pub_year_list: alternativa ao intervalo, anos específicos
+            (ex.: [2001, 2010, 2025])
+        limit: máximo de pares (artigo, coleção) por execução, dos mais
+            antigos para os mais recentes
+        timeout: timeout (segundos) da consulta de cada URL
+
+    Returns:
+        dict com totais (pares selecionados, verificados, ignorados, com
+        falha e itens indisponíveis) e id do ReportCSV (None se não houve
+        pares a verificar)
+    """
+    params = {
+        "days": days,
+        "collection_acron_list": collection_acron_list,
+        "journal_acron_list": journal_acron_list,
+        "from_pub_year": from_pub_year,
+        "until_pub_year": until_pub_year,
+        "pub_year_list": pub_year_list,
+        "limit": limit,
+        "timeout": timeout,
+    }
+    try:
+        user = _get_user(self.request, username=username, user_id=user_id)
+        return unavailable_items.generate_report(user, **params)
+    except Exception as e:
+        exc_type, exc_value, exc_traceback = sys.exc_info()
+        UnexpectedEvent.create(
+            action="article.tasks.task_recheck_article_availability",
+            item=str(days),
+            exception=e,
+            exc_traceback=exc_traceback,
+            detail=params,
+        )
+        raise
+
+
+@celery_app.task(**task_options())
+def task_harvest_articles(
+    self,
+    username=None,
+    user_id=None,
+    collection_acron_list=None,
+    journal_acron_list=None,
+    from_date=None,
+    until_date=None,
+    force_update=None,
+    export_to_articlemeta=False,
+    auto_solve_pid_conflict=None,
+    limit=None,
+    timeout=None,
+    opac_url=None,
+    stop=None,
+    checkpoint=None,
+    parent_execution_id=None,
+):
+    """
+    Coleta os documentos do OPAC ou do ArticleMeta e despacha cada um para
+    ``task_process_article_pipeline``.
+
+    - A execução fica registrada no ``TaskTracker`` (ver
+      ``tracker.execution``): parâmetros, progresso, problemas encontrados e
+      resultado.
+    - Um problema numa página ou num documento é registrado e a coleta
+      continua.
+    - Retomável (ver ``tracker.execution.resumable``): ao passar do
+      orçamento de tempo, a coleta para entre duas páginas, grava o ponto de
+      parada de cada harvester (``checkpoint["harvest"]``) e agenda a
+      continuação, ligada a esta execução (``parent_execution_id``). O
+      ``SoftTimeLimitExceeded`` também gera continuação, a partir da última
+      página completa.
+    - Se a execução for interrompida (inclusive pela recusa da
+      continuação), o erro também vai para ``UnexpectedEvent`` e segue
+      adiante.
+    """
+    item = "-".join((collection_acron_list or []) + (journal_acron_list or []))
+    task_exec, resumption = start_resumable(self, locals(), item=item, reraise=True)
+    try:
+        with resumption.running():
+            user = _get_user(self.request, username=username, user_id=user_id)
+
+            common_kwargs = {
+                "user_id": user.id,
+                "username": user.username,
+                "force_update": force_update,
+                "export_to_articlemeta": export_to_articlemeta,
+                "auto_solve_pid_conflict": auto_solve_pid_conflict,
+                "timeout": timeout,
+            }
+
+            builder = ArticleIteratorBuilder(
+                user=user,
+                collection_acron_list=collection_acron_list,
+                journal_acron_list=journal_acron_list,
+                from_date=from_date,
+                until_date=until_date,
+                force_update=force_update,
+                limit=limit,
+                timeout=timeout,
+                opac_url=opac_url,
+                stop=stop,
+                on_error=task_exec.add_exception,
+                should_stop=resumption.should_stop,
+                checkpoint=resumption.state.get("harvest"),
+            )
+            resumption.keep("harvest", builder.get_checkpoint)
+
+            for item_kwargs in builder.from_harvest():
+                if item_kwargs is None:
+                    continue
+                document = (
+                    f"{item_kwargs.get('collection_acron')} {item_kwargs.get('pid')}"
+                )
+                with task_exec.recording_errors(item=document):
+                    task_process_article_pipeline.delay(**item_kwargs, **common_kwargs)
+                    task_exec.total_processed += 1
+                resumption.step()
+
+            resumption.finish()
+    except Exception as e:
+        UnexpectedEvent.create(
+            action="task_harvest_articles",
+            item=item,
+            exception=e,
+            exc_traceback=e.__traceback__,
+            detail={**resumption.kwargs, "progress": resumption.progress()},
+        )
+        raise
 
 
 @celery_app.task(bind=True)
@@ -720,60 +883,34 @@ def task_dispatch_articles(
     proc_status_list=None,
     # --- ativa article ---
     data_status_list=None,
-    # --- ativa harvest (qualquer um) ---
-    limit=None,
-    timeout=None,
-    opac_url=None,
+    # restringe article aos com erro na carga destes atributos
+    failed_attribute_list=None,
     # --- ativa article_source ---
     article_source_status_list=None,
+    # --- timeout (segundos) para baixar XML e verificar disponibilidade ---
+    timeout=None,
 ):
-    """
-    Tarefa orquestradora que dispara processamento em lote de artigos.
+    item = ""
+    params = {
+        "collection_acron_list": collection_acron_list,
+        "journal_acron_list": journal_acron_list,
+        "from_pub_year": from_pub_year,
+        "until_pub_year": until_pub_year,
+        "from_date": from_date,
+        "until_date": until_date,
+        "force_update": force_update,
+        "export_to_articlemeta": export_to_articlemeta,
+        "auto_solve_pid_conflict": auto_solve_pid_conflict,
+        "proc_status_list": proc_status_list,
+        "data_status_list": data_status_list,
+        "failed_attribute_list": failed_attribute_list,
+        "article_source_status_list": article_source_status_list,
+        "timeout": timeout,
+    }
 
-    Utiliza ArticleIteratorBuilder para selecionar artigos baseado em
-    múltiplos critérios e dispara task_process_article_pipeline para
-    cada item encontrado, permitindo processamento paralelo.
-
-    Args:
-        self: Instância da tarefa Celery
-        username (str, optional): Nome do usuário executando a tarefa
-        user_id (int, optional): ID do usuário executando a tarefa
-        collection_acron_list (list, optional): Filtro por acrônimos de coleções
-        journal_acron_list (list, optional): Filtro por acrônimos de periódicos
-        from_pub_year (int, optional): Ano inicial de publicação
-        until_pub_year (int, optional): Ano final de publicação
-        from_date (str, optional): Data inicial (formato ISO)
-        until_date (str, optional): Data final (formato ISO)
-        force_update (bool, optional): Força reprocessamento
-        export_to_articlemeta (bool): Exporta para ArticleMeta após processamento
-        auto_solve_pid_conflict (bool, optional): Resolve conflitos de PID automaticamente
-        proc_status_list (list, optional): Status do pid_provider para filtro
-        data_status_list (list, optional): Status do article para filtro
-        limit (int, optional): Limite máximo de artigos a processar
-        timeout (int, optional): Timeout para operações HTTP
-        opac_url (str, optional): URL base do OPAC para harvest
-        article_source_status_list (list, optional): Status do article_source para filtro
-
-    Returns:
-        dict: Resumo com contadores de dispatched/skipped
-
-    Examples:
-        # Processamento padrão por coleção
-        task_dispatch_articles.delay(collection_acron_list=["scl"])
-
-        # Múltiplas fontes simultaneamente
-        task_dispatch_articles.delay(
-            proc_status_list=["todo"],
-            data_status_list=["invalid"],
-            article_source_status_list=["error"],
-            limit=500
-        )
-
-    Notes:
-        - Ver ArticleIteratorBuilder para detalhes sobre iteradores ativados
-        - Cada artigo encontrado gera uma subtarefa independente
-    """
     try:
+        items = (collection_acron_list or []) + (journal_acron_list or [])
+        item = "-".join(items)
         user = _get_user(self.request, username=username, user_id=user_id)
 
         common_kwargs = {
@@ -782,11 +919,10 @@ def task_dispatch_articles(
             "force_update": force_update,
             "export_to_articlemeta": export_to_articlemeta,
             "auto_solve_pid_conflict": auto_solve_pid_conflict,
+            "timeout": timeout,
         }
 
-        dispatched = skipped = 0
-
-        for item_kwargs in controller.ArticleIteratorBuilder(
+        builder = ArticleIteratorBuilder(
             user=user,
             collection_acron_list=collection_acron_list,
             journal_acron_list=journal_acron_list,
@@ -794,48 +930,128 @@ def task_dispatch_articles(
             until_pub_year=until_pub_year,
             from_date=from_date,
             until_date=until_date,
-            proc_status_list=proc_status_list,
-            data_status_list=data_status_list,
-            article_source_status_list=article_source_status_list,
-            limit=limit,
-            timeout=timeout,
-            opac_url=opac_url,
             force_update=force_update,
-        ):
-            if item_kwargs is None:
-                skipped += 1
-                continue
-            logging.info(f"Dispatching article with kwargs: {item_kwargs}")
-            task_process_article_pipeline.delay(**item_kwargs, **common_kwargs)
-            dispatched += 1
+        )
 
-        return {
-            "status": "success",
-            "dispatched": dispatched,
-            "skipped": skipped,
-        }
+        item_iterators = (
+            builder.from_article_source(
+                article_source_status_list=article_source_status_list
+            ),
+            builder.from_pid_provider(proc_status_list=proc_status_list),
+            builder.from_article(
+                data_status_list=data_status_list,
+                failed_attribute_list=failed_attribute_list,
+            ),
+        )
+
+        for item_iterator in item_iterators:
+            if not item_iterator:
+                continue
+            for item_kwargs in item_iterator:
+                if item_kwargs is None:
+                    continue
+                task_process_article_pipeline.delay(**item_kwargs, **common_kwargs)
 
     except Exception as e:
         exc_type, exc_value, exc_traceback = sys.exc_info()
         UnexpectedEvent.create(
+            action="task_dispatch_articles",
+            item=item,
+            exception=e,
+            exc_traceback=exc_traceback,
+            detail=params,
+        )
+        raise
+
+
+def _published_collection_ids(article_source, document, is_public):
+    """
+    Coleções em que esta coleta comprova que o documento está publicado:
+    o OPAC acabou de listá-lo como público (is_public True) e o XML veio
+    deste ArticleSource.
+
+    Só vale a evidência da coleta em andamento. ArticleSource gravados em
+    coletas anteriores não servem: a fonte do XML pode ter mudado (Upload,
+    ArticleMeta) e o documento pode ter deixado de ser público. Reprocessar
+    por article_source_id ou pp_xml_id, portanto, consulta todas as URLs.
+    """
+    if (
+        article_source
+        and article_source.collection_id
+        and is_public is True
+        and (document or {}).get("source_type") == ArticleSource.SOURCE_TYPE_OPAC
+    ):
+        return {article_source.collection_id}
+    return set()
+
+
+def _select_article_collections(article, collection_acron_list=None):
+    """
+    Coleções do artigo (Article.collections), opcionalmente restritas a
+    collection_acron_list. O pós-processamento (disponibilidade, exportação
+    para ArticleMeta) é feito separadamente para cada uma delas.
+    """
+    collections = article.collections or []
+    if collection_acron_list:
+        collections = [c for c in collections if c.acron3 in collection_acron_list]
+    return collections
+
+
+def _process_article_in_collection(
+    user,
+    article,
+    collection,
+    export_to_articlemeta=False,
+    force_update=None,
+    timeout=None,
+    published_collection_ids=None,
+):
+    """
+    Pós-criação/atualização do Article em UMA coleção: verifica a
+    disponibilidade das URLs da coleção e, se solicitado, despacha a
+    exportação para ArticleMeta restrita à coleção.
+
+    Falha numa coleção é registrada e não interrompe as demais.
+    """
+    try:
+        # sem force_update, reconsulta só se os registros da coleção estiverem
+        # desatualizados (PidProviderXML atualizado após a verificação); ver
+        # Article.is_availability_outdated
+        article.check_availability(
+            user,
+            force_update=force_update,
+            timeout=timeout,
+            published_collection_ids=published_collection_ids,
+            collection=collection,
+        )
+
+        if not export_to_articlemeta:
+            return
+        if not article.valid or not article.is_classic_public:
+            return
+        if not article.classic_available([collection.acron3]).exists():
+            return
+        task_export_article_to_articlemeta.delay(
+            pid_v3=article.pid_v3,
+            collection_acron_list=[collection.acron3],
+            force_update=force_update,
+            user_id=user.id,
+            username=user.username,
+        )
+    except Exception as e:
+        exc_type, exc_value, exc_traceback = sys.exc_info()
+        UnexpectedEvent.create(
+            action="article.tasks._process_article_in_collection",
+            item=f"{article} {collection.acron3}",
             exception=e,
             exc_traceback=exc_traceback,
             detail={
-                "task": "task_dispatch_articles",
-                "collection_acron_list": collection_acron_list,
-                "journal_acron_list": journal_acron_list,
-                "from_pub_year": from_pub_year,
-                "until_pub_year": until_pub_year,
-                "from_date": from_date,
-                "until_date": until_date,
-                "proc_status_list": proc_status_list,
-                "data_status_list": data_status_list,
-                "article_source_status_list": article_source_status_list,
-                "force_update": force_update,
+                "collection": collection.acron3,
                 "export_to_articlemeta": export_to_articlemeta,
+                "force_update": force_update,
             },
         )
-        raise
+
 
 @celery_app.task(bind=True)
 def task_process_article_pipeline(
@@ -857,101 +1073,38 @@ def task_process_article_pipeline(
     version=None,
     user_id=None,
     username=None,
+    is_public=None,
+    document=None,
+    timeout=None,
 ):
-    """
-    Pipeline principal de processamento de artigos com múltiplos pontos de entrada.
-
-    Implementa um pipeline flexível que pode iniciar em diferentes estágios:
-    - Fluxo A: XML URL → ArticleSource → PidProviderXML → Article
-    - Fluxo B: ArticleSource existente → PidProviderXML → Article  
-    - Fluxo C: PidProviderXML → Article (entrada direta)
-
-    Args:
-        self: Instância da tarefa Celery
-        xml_url (str, optional): URL do XML para fluxo A (requer collection_acron e pid)
-        collection_acron (str, optional): Acrônimo da coleção (obrigatório com xml_url)
-        pid (str, optional): PID do artigo (obrigatório com xml_url)
-        source_date (datetime, optional): Data da fonte para fluxo A
-        article_source_id (int, optional): ID do ArticleSource para fluxo B
-        pp_xml_id (int, optional): ID do PidProviderXML para fluxo C
-        export_to_articlemeta (bool): Se True, exporta para ArticleMeta após processamento
-        collection_acron_list (list, optional): Lista de coleções para exportação
-        force_update (bool, optional): Força reprocessamento mesmo se existir
-        auto_solve_pid_conflict (bool, optional): Resolve conflitos de PID automaticamente
-        version (str, optional): Versão específica a processar
-        user_id (int, optional): ID do usuário executando a tarefa
-        username (str, optional): Nome do usuário executando a tarefa
-
-    Returns:
-        None
-
-    Side Effects:
-        - Cria/atualiza ArticleSource (fluxo A)
-        - Cria/atualiza PidProviderXML
-        - Cria/atualiza Article
-        - Verifica disponibilidade do artigo
-        - Exporta para ArticleMeta se solicitado
-        - Registra UnexpectedEvent em caso de erro
-
-    Raises:
-        ValueError: Se nenhum ponto de entrada válido for fornecido
-                   Se xml_url fornecido sem collection_acron ou pid
-
-    Examples:
-        # Fluxo completo a partir de URL
-        task_process_article_pipeline.delay(
-            xml_url="http://example.com/article.xml",
-            collection_acron="scl", 
-            pid="S1234-56782024000100001",
-            export_to_articlemeta=True
-        )
-
-        # A partir de ArticleSource existente
-        task_process_article_pipeline.delay(
-            article_source_id=123,
-            force_update=True
-        )
-
-        # Entrada direta via PidProviderXML
-        task_process_article_pipeline.delay(
-            pp_xml_id=456,
-            export_to_articlemeta=True
-        )
-    """
     try:
+        unexpected_event_item = xml_url
         user = _get_user(self.request, username=username, user_id=user_id)
-        
-        if xml_url:
+
+        article_source = None
+        if article_source_id:
+            article_source = ArticleSource.objects.get(id=article_source_id)
+        elif xml_url:
             if not collection_acron:
                 raise ValueError("collection_acron is required when xml_url is provided")
             if not pid:
                 raise ValueError("pid is required when xml_url is provided")
-            am_article = AMArticle.create_or_update(
-                pid, Collection.get(collection_acron), None, user
-            )
-            if not am_article:
-                raise ValueError(
-                    f"Failed to create or update AMArticle with pid: {pid} and collection: {collection_acron}"
-                )
-
             article_source = ArticleSource.create_or_update(
                 user=user,
                 url=xml_url,
                 source_date=source_date,
-                force_update=force_update,
-                am_article=am_article,
-                auto_solve_pid_conflict=auto_solve_pid_conflict,
-            )
-            pp_xml_id = article_source.pid_provider_xml.id
-        
-        if article_source_id:
-            article_source = ArticleSource.objects.get(id=article_source_id)
-            article_source.add_pid_provider(
-                user=user,
+                collection=Collection.get(collection_acron),
+                pid=pid,
                 force_update=force_update,
                 auto_solve_pid_conflict=auto_solve_pid_conflict,
+                is_public=is_public,
+                detail=document,
+                timeout=timeout,
             )
-            pp_xml_id = article_source.pid_provider_xml.id
+
+        if article_source:
+            unexpected_event_item = str(article_source)
+            pp_xml_id = article_source.get_pid_provider_xml_id()
 
         if not pp_xml_id:
             raise ValueError(
@@ -962,30 +1115,34 @@ def task_process_article_pipeline(
         pp_xml = PidProviderXML.objects.select_related(
             "current_version"
         ).get(id=pp_xml_id)
+        unexpected_event_item = str(pp_xml)
 
         article = load_article(user, pp_xml=pp_xml)
+        unexpected_event_item = str(article)
+
         pp_xml.collections.set(article.collections)
 
-        article.check_availability(user, force_update=export_to_articlemeta or force_update)
-        
-        if export_to_articlemeta:
-            if not article.is_classic_public or not article.valid:
-                logging.warning(f"Article {article.pid_v3} is not valid or not public. Skipping export to ArticleMeta.")
-                return
-            task_export_article_to_articlemeta.delay(
-                pid_v3=article.pid_v3,
-                collection_acron_list=collection_acron_list,
+        published_collection_ids = _published_collection_ids(
+            article_source, document, is_public
+        )
+        for collection in _select_article_collections(article, collection_acron_list):
+            _process_article_in_collection(
+                user,
+                article,
+                collection,
+                export_to_articlemeta=export_to_articlemeta,
                 force_update=force_update,
-                user_id=user.id,
-                username=user.username,
+                timeout=timeout,
+                published_collection_ids=published_collection_ids,
             )
     except Exception as e:
         exc_type, exc_value, exc_traceback = sys.exc_info()
         UnexpectedEvent.create(
+            action="article.tasks.task_process_article_pipeline",
+            item=unexpected_event_item,
             exception=e,
             exc_traceback=exc_traceback,
             detail={
-                "task": "article.tasks.task_process_article_pipeline",
                 "xml_url": xml_url,
                 "article_source_id": article_source_id,
                 "pp_xml_id": pp_xml_id,
@@ -995,3 +1152,31 @@ def task_process_article_pipeline(
                 "force_update": force_update,
             },
         )
+        raise
+
+
+@celery_app.task(bind=True)
+def task_create_article_visual_counts(self, user_id=None, username=None, article_id=None):
+    """
+    Preenche os totais visuais dos artigos já carregados que têm XML.
+    """
+    user = _get_user(self.request, username=username, user_id=user_id)
+    articles = Article.objects.filter(pp_xml__isnull=False)
+    if article_id:
+        articles = articles.filter(pk=article_id)
+    for article in articles.iterator():
+        logging.info(
+            f"Starting visual counts for article id={article.pk} ({article})"
+        )
+        try:
+            article.create_or_update_article_visual_counts(user)
+        except Exception as e:
+            exc_type, exc_value, exc_traceback = sys.exc_info()
+            UnexpectedEvent.create(
+                action="article.tasks.task_create_article_visual_counts",
+                item=str(article),
+                exception=e,
+                exc_traceback=exc_traceback,
+                detail={"article_id": article.id},
+            )
+

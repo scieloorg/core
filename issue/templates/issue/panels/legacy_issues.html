@@ -1,0 +1,35 @@
+{% load i18n %}
+{% if items %}
+    <table class="listing">
+        <thead>
+            <tr>
+                <th>{% trans "Collection" %}</th>
+                <th>{% trans "PID" %}</th>
+                <th>{% trans "Status" %}</th>
+                <th>{% trans "Allow import from ArticleMeta" %}</th>
+                <th>{% trans "Allow export to ArticleMeta" %}</th>
+                <th>{% trans "Processing Date" %}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in items %}
+                <tr>
+                    <td>{{ item.obj.collection|default:"-" }}</td>
+                    <td>
+                        {% if item.edit_url %}
+                            <a href="{{ item.edit_url }}">{{ item.obj.pid|default:"-" }}</a>
+                        {% else %}
+                            {{ item.obj.pid|default:"-" }}
+                        {% endif %}
+                    </td>
+                    <td>{{ item.obj.get_status_display|default:"-" }}</td>
+                    <td>{{ item.obj.allow_import_from_am|yesno:_("Yes,No,-") }}</td>
+                    <td>{{ item.obj.allow_export_to_am|yesno:_("Yes,No,-") }}</td>
+                    <td>{{ item.obj.processing_date|default:"-" }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% else %}
+    <p>{% trans "No legacy issue linked." %}</p>
+{% endif %}

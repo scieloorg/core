@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 
@@ -26,10 +27,14 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
         Journal, related_name="editorial_board_member_journal", null=True
     )
     researcher = models.ForeignKey(
-        NewResearcher, null=True, blank=True, related_name="+", on_delete=models.SET_NULL
+        NewResearcher,
+        null=True,
+        blank=True,
+        related_name="+",
+        on_delete=models.SET_NULL,
     )
     image = models.ForeignKey(
-        "wagtailimages.Image", 
+        "wagtailimages.Image",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
@@ -37,7 +42,7 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
         help_text=_("Upload a profile photo of the editorial board member."),
     )
     area = models.TextField(null=True, blank=True)
-    
+
     # Manual input fields for creating/updating researcher data
     manual_given_names = models.CharField(
         _("Given names"),
@@ -116,7 +121,7 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
         null=True,
         help_text=_("Enter email address"),
     )
-    
+
     class Meta:
         unique_together = [("journal", "researcher")]
         indexes = [
@@ -165,21 +170,30 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
         if self.researcher:
             return f"{self.researcher.fullname} {', '.join(self.role_names)}"
         elif self.manual_given_names or self.manual_last_name:
-            name = f"{self.manual_given_names or ''} {self.manual_last_name or ''}".strip()
-            return f"{name} {', '.join(self.role_names)}" if name else "Editorial Board Member"
+            name = (
+                f"{self.manual_given_names or ''} {self.manual_last_name or ''}".strip()
+            )
+            return (
+                f"{name} {', '.join(self.role_names)}"
+                if name
+                else "Editorial Board Member"
+            )
         return "Editorial Board Member"
 
     @property
     def role_names(self):
         return [
             role.role_name
-            for role in self.role_editorial_board.filter(role__role__isnull=False)
+            for role in self.role_editorial_board.all()
+            if role.role_id is not None
         ]
 
     @staticmethod
     def autocomplete_custom_queryset_filter(search_term):
-        return EditorialBoardMember.objects.filter(researcher__fullname__icontains=search_term).prefetch_related("researcher")
-    
+        return EditorialBoardMember.objects.filter(
+            researcher__fullname__icontains=search_term
+        ).prefetch_related("researcher")
+
     def autocomplete_label(self):
         return str(self)
 
@@ -194,8 +208,10 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
             researcher=researcher,
         )
         if researcher and journal:
-                return cls.objects.get(**params)
-        raise ValueError("EditorialBoardMember._get requires journal and researcher and role")
+            return cls.objects.get(**params)
+        raise ValueError(
+            "EditorialBoardMember._get requires journal and researcher and role"
+        )
 
     @classmethod
     def _create(
@@ -214,21 +230,25 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
                 return obj
             except IntegrityError:
                 return cls._get(journal, researcher)
-        raise ValueError("EditorialBoardMember._create requires journal and researcher and role")
+        raise ValueError(
+            "EditorialBoardMember._create requires journal and researcher and role"
+        )
 
     @classmethod
     def _create_or_update(
         cls,
         user,
         journal,
-        researcher, 
+        researcher,
     ):
         if researcher and journal:
             try:
                 return cls._get(journal, researcher)
             except cls.DoesNotExist:
                 return cls._create(user, journal, researcher)
-        raise ValueError("EditorialBoardMember._create requires journal and researcher and journal")
+        raise ValueError(
+            "EditorialBoardMember._create requires journal and researcher and journal"
+        )
 
     @classmethod
     def create_or_update(
@@ -241,7 +261,7 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
         editorial_board_initial_year=None,
         editorial_board_final_year=None,
     ):
-        
+
         role = None
         if std_role or declared_role:
             role = RoleModel.create_or_update(
@@ -275,18 +295,21 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
     @classmethod
     def get_editorial_board_with_role(cls, journal):
         editorial_board_by_latest_role = {}
-        editorial_board_members = cls.objects.filter(journal=journal) \
-            .prefetch_related(
-                "role_editorial_board",
-                "researcher__orcid",
-                "researcher__affiliation__location"
-            )
+        editorial_board_members = cls.objects.filter(journal=journal).prefetch_related(
+            "role_editorial_board",
+            "researcher__orcid",
+            "researcher__affiliation__location",
+        )
         for member in editorial_board_members:
-            member_role = member.role_editorial_board.filter(
-                role__role__std_role__isnull=False
-            ).order_by("-initial_year").first()
+            member_role = (
+                member.role_editorial_board.filter(role__std_role__isnull=False)
+                .order_by("-initial_year")
+                .first()
+            )
             researcher = member.researcher
-            editorial_board_by_latest_role[member_role.role_name].append(researcher.data)
+            editorial_board_by_latest_role[member_role.role_name].append(
+                researcher.data
+            )
         return editorial_board_by_latest_role
 
 
@@ -323,7 +346,7 @@ class RoleEditorialBoard(CommonControlField, Orderable):
         role,
         initial_year,
         final_year,
-        ):
+    ):
         params = dict(
             editorial_board=editorial_board_member,
             role=role,
@@ -332,8 +355,10 @@ class RoleEditorialBoard(CommonControlField, Orderable):
         )
         if editorial_board_member and role:
             return cls.objects.get(**params)
-        raise ValueError("RoleEditorialBoard.get requires editorial_board_member and role")
-    
+        raise ValueError(
+            "RoleEditorialBoard.get requires editorial_board_member and role"
+        )
+
     @classmethod
     def create(
         cls,
@@ -341,7 +366,7 @@ class RoleEditorialBoard(CommonControlField, Orderable):
         role,
         initial_year,
         final_year,
-        ):
+    ):
         obj = cls()
         obj.editorial_board = editorial_board_member
         obj.role = role
@@ -357,11 +382,130 @@ class RoleEditorialBoard(CommonControlField, Orderable):
         role,
         initial_year,
         final_year,
-        ):
+    ):
         try:
             return cls.get(editorial_board_member, role, initial_year, final_year)
         except cls.DoesNotExist:
             return cls.create(editorial_board_member, role, initial_year, final_year)
+
+
+class EditorialBoardHTML(models.Model):
+    scielo_journal = models.ForeignKey(
+        "journal.SciELOJournal",
+        on_delete=models.CASCADE,
+        related_name="editorial_board_html",
+        verbose_name=_("SciELO Journal"),
+    )
+    language = models.CharField(
+        _("Language"),
+        max_length=5,
+        choices=choices.EDBOARD_LANGUAGES_HTML_CLASSIC_WEBSITE,
+        null=True,
+        blank=True,
+    )
+    source_url = models.URLField(_("Source URL"), max_length=500, null=True, blank=True)
+    raw_html = models.TextField(_("Raw HTML"), null=True, blank=True)
+    edboard_html = models.TextField(
+        _("Editorial board HTML"), null=True, blank=True
+    )
+    content_hash = models.CharField(
+        _("Content hash"), max_length=64, null=True, blank=True
+    )
+    status = models.CharField(
+        _("Status"),
+        max_length=20,
+        choices=choices.EDBOARD_FETCH_STATUS,
+        null=True,
+        blank=True,
+    )
+    http_status = models.PositiveSmallIntegerField(
+        _("HTTP status"), null=True, blank=True
+    )
+    detail = models.JSONField(_("Detail"), null=True, blank=True)
+    fetched_at = models.DateTimeField(_("Fetched at"), auto_now=True, null=True)
+
+    panels = [
+        FieldPanel("scielo_journal", read_only=True),
+        FieldPanel("language", read_only=True),
+        FieldPanel("source_url", read_only=True),
+        FieldPanel("status", read_only=True),
+        FieldPanel("http_status", read_only=True),
+        FieldPanel("fetched_at", read_only=True),
+        FieldPanel("detail", read_only=True),
+        FieldPanel("edboard_html", read_only=True),
+        FieldPanel("raw_html", read_only=True),
+    ]
+
+    class Meta:
+        verbose_name = _("Editorial board HTML")
+        verbose_name_plural = _("Editorial board HTML")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["scielo_journal", "language"],
+                name="unique_edboard_html_journal_language",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["status"]),
+            models.Index(fields=["language"]),
+        ]
+
+    def __str__(self):
+        return f"{self.scielo_journal} ({self.language or '-'}) {self.status or ''}".strip()
+
+    @classmethod
+    def record(cls, scielo_journal, language, source_url, http_status=None, raw_html=None, edboard_html=None):
+        """
+        Grava uma coleta. O HTML anterior permanece quando esta tentativa falha.
+        """
+        defaults = {
+            "source_url": source_url,
+            "http_status": http_status,
+            "detail": None,
+        }
+        if raw_html:
+            defaults.update(
+                status=choices.EDBOARD_FETCH_STATUS_OK,
+                raw_html=raw_html,
+                edboard_html=edboard_html,
+                content_hash=hashlib.sha256(raw_html.encode("utf-8")).hexdigest(),
+            )
+        else:
+            defaults["status"] = (
+                choices.EDBOARD_FETCH_STATUS_NOT_FOUND
+                if http_status in {404, 410}
+                else choices.EDBOARD_FETCH_STATUS_ERROR
+            )
+        obj, _created = cls.objects.update_or_create(
+            scielo_journal=scielo_journal,
+            language=language,
+            defaults=defaults,
+        )
+        return obj
+
+    @classmethod
+    def get_extracted_html(cls, scielo_journal, language_code):
+        """
+        HTML extraído da página clássica. O idioma da página vem primeiro;
+        se ele não tiver conteúdo, segue a ordem de
+        EDBOARD_LANGUAGES_HTML_CLASSIC_WEBSITE.
+        """
+        language = (language_code or "")[:2]
+        by_language = {
+            board.language: board.edboard_html
+            for board in cls.objects.filter(
+                scielo_journal=scielo_journal,
+                status=choices.EDBOARD_FETCH_STATUS_OK,
+                edboard_html__isnull=False,
+            ).exclude(edboard_html="")
+        }
+        languages = [
+            code for code, _label in choices.EDBOARD_LANGUAGES_HTML_CLASSIC_WEBSITE
+        ]
+        if language in languages:
+            start = languages.index(language)
+            languages = languages[start:] + languages[:start]
+        return next((by_language[code] for code in languages if code in by_language), None)
 
 
 class EditorialBoardMemberFile(models.Model):
@@ -469,7 +613,7 @@ class RoleModel(CommonControlField):
                 obj.std_role = std_role
                 obj.save()
                 return obj
-            except IntegrityError as e:
+            except IntegrityError:
                 return cls.objects.get(declared_role=declared_role, std_role=std_role)
 
         raise ValueError("RoleModel.create requires declared_role or std_role")

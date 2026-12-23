@@ -1,14 +1,90 @@
 import logging
 from datetime import datetime
-from typing import Any, Dict, Generator, Optional
+from typing import Any, Callable, Dict, Generator, Optional
 from urllib.parse import urlencode
+
+from celery.exceptions import SoftTimeLimitExceeded
 
 from core.utils.utils import fetch_data
 
 
-class AMHarvester:
+class HarvestErrorsMixin:
+    """
+    Registra os problemas da coleta sem interrompê-la.
+
+    Cada problema vira um dict em ``self.errors`` e, se informado,
+    é passado para ``on_error`` (ex.: ``TaskExecution.add_exception``), para
+    que fique registrado mesmo que a tarefa seja interrompida depois.
+    """
+
+    def _init_errors(self, on_error: Optional[Callable[[dict], Any]] = None):
+        self.errors = []
+        self.on_error = on_error
+
+    def _register_error(self, message, url=None, exception=None, **extra):
+        error = {
+            "harvester": type(self).__name__,
+            "collection_acron": getattr(self, "collection_acron", None),
+            "journal": getattr(self, "journal", None),
+            "url": url,
+            "message": message,
+            **extra,
+        }
+        if exception is not None:
+            error["error_type"] = type(exception).__name__
+            error["error"] = str(exception)
+        logging.error(f"Harvest error: {error}")
+        self.errors.append(error)
+        if self.on_error:
+            try:
+                self.on_error(error)
+            except Exception as e:
+                logging.exception(f"Unable to register harvest error {error}: {e}")
+        return error
+
+
+class ResumableHarvestMixin:
+    """
+    Permite parar a coleta entre páginas e retomá-la depois.
+
+    - ``should_stop``: função consultada antes de buscar cada página; se
+      retornar True, a coleta para ali (``self.stopped``), sem perder nem
+      repetir documentos.
+    - ``checkpoint()``: estado para retomar a coleta (``{"done": True}``
+      quando terminou). Guarda a janela original (``from_date`` e
+      ``until_date``) e a próxima página ainda não concluída: a posição
+      recebida só muda quando outra página é concluída.
+    - ``resume(state)``: aplica um estado obtido de ``checkpoint()``.
+    """
+
+    def _init_state(self, should_stop: Optional[Callable[[], bool]] = None):
+        self.should_stop = should_stop
+        self.stopped = False
+        self.done = False
+
+    def _must_stop(self):
+        if self.should_stop and self.should_stop():
+            self.stopped = True
+        return self.stopped
+
+    def harvest_documents(self) -> Generator[Dict[str, Any], None, None]:
+        yield from self._harvest_documents()
+        if not self.stopped:
+            self.done = True
+
+    def checkpoint(self):
+        if self.done:
+            return {"done": True}
+        return self._checkpoint()
+
+
+class AMHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
     """
     Harvester para coletar documentos do ArticleMeta.
+
+    Um erro numa página é registrado e a coleta segue para a página
+    seguinte. Como o ArticleMeta não informa o total de páginas, a coleta
+    para depois de ``max_consecutive_errors`` páginas seguidas com erro.
     """
 
     def __init__(
@@ -20,6 +96,11 @@ class AMHarvester:
         limit: Optional[int] = None,
         timeout: int = 30,
         verify: bool = False,
+        journal: Optional[str] = None,
+        on_error: Optional[Callable[[dict], Any]] = None,
+        max_consecutive_errors: int = 3,
+        should_stop: Optional[Callable[[], bool]] = None,
+        offset: int = 0,
     ):
         """
         Inicializa o harvester do ArticleMeta.
@@ -30,7 +111,15 @@ class AMHarvester:
             until_date: Data final no formato YYYY-MM-DD
             limit: Número de documentos por página
             timeout: Timeout em segundos para requisições
+            on_error: Função chamada com cada problema registrado
+            max_consecutive_errors: Páginas seguidas com erro antes de parar
+            should_stop: Função consultada antes de cada página para parar
+            offset: Posição inicial (para retomar uma coleta)
         """
+        self._init_errors(on_error)
+        self._init_state(should_stop)
+        self.offset = offset or 0
+        self.max_consecutive_errors = max_consecutive_errors
         self.record_type = record_type
         self.base_url = f"https://articlemeta.scielo.org/api/v1/{self.record_type}/identifiers"
         self.collection_acron = collection_acron
@@ -39,8 +128,9 @@ class AMHarvester:
         self.limit = limit or 1000
         self.timeout = timeout
         self.verify = verify
+        self.journal = journal
 
-    def harvest_documents(self) -> Generator[Dict[str, Any], None, None]:
+    def _harvest_documents(self) -> Generator[Dict[str, Any], None, None]:
         """
         Função geradora que retorna documentos do ArticleMeta.
 
@@ -56,78 +146,128 @@ class AMHarvester:
                 - source_type: 'articlemeta'
                 - metadata: Metadados adicionais do documento
         """
-        offset = 0
+        consecutive_errors = 0
 
         while True:
+            if self._must_stop():
+                return
+            offset = self.offset
+
+            # Monta parâmetros da requisição
+            params = {
+                "collection": self.collection_acron,
+                "limit": self.limit,
+                "offset": offset,
+                "from": self.from_date,
+                "until": self.until_date,
+            }
+            if self.journal:
+                params["issn"] = self.journal
+
+            # Constrói URL
+            url = f"{self.base_url}?{urlencode(params)}"
+
+            logging.info(f"Fetching AM documents from: {url}")
+
             try:
-                # Monta parâmetros da requisição
-                params = {
-                    "collection": self.collection_acron,
-                    "limit": self.limit,
-                    "offset": offset,
-                    "from": self.from_date,
-                    "until": self.until_date,
-                }
-
-                # Constrói URL
-                url = f"{self.base_url}?{urlencode(params)}"
-
-                logging.info(f"Fetching AM documents from: {url}")
-
-                # Faz requisição
-                response = fetch_data(url, json=True, timeout=self.timeout, verify=self.verify)
-
-                # Processa objetos retornados
-                objects = response.get("objects", [])
-
-                if not objects:
-                    logging.info(
-                        f"No more documents found for collection {self.collection_acron}"
+                response = fetch_data(
+                    url, json=True, timeout=self.timeout, verify=self.verify
+                )
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as e:
+                consecutive_errors += 1
+                self._register_error(
+                    "Unable to fetch page", url=url, exception=e, offset=offset
+                )
+                if consecutive_errors >= self.max_consecutive_errors:
+                    self._register_error(
+                        f"Harvest stopped after {consecutive_errors} "
+                        "consecutive pages with errors",
+                        url=url,
+                        offset=offset,
                     )
                     break
+                self.offset += self.limit
+                continue
 
-                for item in objects:
-                    # Extrai dados básicos
-                    pid_v2 = item.get("code")
-                    if not pid_v2:
-                        logging.warning(f"Document without PID v2: {item}")
-                        continue
+            consecutive_errors = 0
 
-                    logging.info(item)
-                    # Constrói URL do XML
-                    format_param = ""
-                    if self.record_type == "article":
-                        format_param = "&format=xmlrsps"
-                    url = (
-                        f"https://articlemeta.scielo.org/api/v1/{self.record_type}?"
-                        f"collection={self.collection_acron}&code={pid_v2}{format_param}"
+            # Processa objetos retornados
+            objects = (response or {}).get("objects") or []
+
+            if not objects:
+                logging.info(
+                    f"No more documents found for collection {self.collection_acron}"
+                )
+                break
+
+            for item in objects:
+                try:
+                    document = self._build_document(item)
+                except SoftTimeLimitExceeded:
+                    raise
+                except Exception as e:
+                    self._register_error(
+                        "Unable to read document data",
+                        url=url,
+                        exception=e,
+                        offset=offset,
+                        item=item,
                     )
-
-                    # Monta dicionário padronizado
-                    document = {
-                        "code": pid_v2,
-                        "collection": self.collection_acron,
-                        "pid_v2": pid_v2,
-                        "pid_v3": item.get("pid_v3"),  # Pode não existir no AM
-                        "collection_acron": self.collection_acron,
-                        "processing_date": item.get("processing_date"),
-                        "journal_acron": item.get("journal_acronym"),
-                        "publication_year": item.get("processing_year"),
-                        "url": url,
-                        "source_type": "articlemeta",
-                        "metadata": {
-                            "raw_data": item,
-                            "harvested_at": datetime.utcnow().isoformat(),
-                        },
-                    }
-
+                    continue
+                if document:
                     yield document
 
-                offset += self.limit
+            self.offset += self.limit
 
-            except Exception as e:
-                logging.error(f"Error harvesting AM documents: {e}")
-                break
+    def _checkpoint(self):
+        return {
+            "from_date": self.from_date,
+            "until_date": self.until_date,
+            "offset": self.offset,
+        }
+
+    def resume(self, state):
+        state = state or {}
+        self.from_date = state.get("from_date") or self.from_date
+        self.until_date = state.get("until_date") or self.until_date
+        self.offset = state.get("offset") or 0
+
+    def _build_document(self, item):
+        # Extrai dados básicos
+        pid_v2 = item.get("code")
+        if not pid_v2:
+            self._register_error("Document without PID v2", item=item)
+            return None
+
+        logging.info(item)
+        # Constrói URL do XML
+        format_param = ""
+        if self.record_type == "article":
+            format_param = "&format=xmlrsps"
+        url = (
+            f"https://articlemeta.scielo.org/api/v1/{self.record_type}?"
+            f"collection={self.collection_acron}&code={pid_v2}{format_param}"
+        )
+
+        # Monta dicionário padronizado
+        return {
+            "code": pid_v2,
+            "collection": self.collection_acron,
+            "pid_v2": pid_v2,
+            "pid_v3": item.get("pid_v3"),  # Pode não existir no AM
+            "collection_acron": self.collection_acron,
+            "processing_date": item.get("processing_date"),
+            "journal_acron": item.get("journal_acronym"),
+            "publication_year": item.get("processing_year"),
+            "url": url,
+            "source_type": "articlemeta",
+            "metadata": {
+                "raw_data": item,
+                "harvested_at": datetime.utcnow().isoformat(),
+            },
+        }
 
     def _extract_year(self, date_str: Optional[str]) -> Optional[str]:
         """Extrai o ano de uma string de data."""
@@ -136,9 +276,14 @@ class AMHarvester:
         return None
 
 
-class OPACHarvester:
+class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
     """
     Harvester para coletar documentos do OPAC.
+
+    Um erro numa página é registrado e a coleta segue para a página
+    seguinte. Só a falha da primeira página buscada encerra a coleta,
+    porque sem ela não se sabe o total de páginas; essa falha também é
+    registrada.
     """
 
     def __init__(
@@ -150,6 +295,10 @@ class OPACHarvester:
         limit: int = 100,
         timeout: int = 5,
         verify: bool = False,
+        journal: Optional[str] = None,
+        stop: Optional[str] = None,
+        on_error: Optional[Callable[[dict], Any]] = None,
+        should_stop: Optional[Callable[[], bool]] = None,
     ):
         """
         Inicializa o harvester do OPAC.
@@ -157,22 +306,50 @@ class OPACHarvester:
         Args:
             domain: Domínio do OPAC (ex: 'www.scielo.br')
             collection_acron: Acrônimo da coleção (ex: 'scl')
-            from_date: Data inicial no formato YYYY-MM-DD
-            until_date: Data final no formato YYYY-MM-DD
+            from_date: Data inicial em ISO 8601 (ex: 2024-01-31, 2024-01-31T10:30:15)
+            until_date: Data final em ISO 8601 (padrão: agora, UTC, com segundos)
             limit: Número de documentos por página
             timeout: Timeout em segundos para requisições
+            on_error: Função chamada com cada problema registrado
+            should_stop: Função consultada antes de cada página para parar
         """
+        self._init_errors(on_error)
+        self._init_state(should_stop)
+        # próxima página a buscar: só avança quando a página é concluída.
+        # A retomada mantém a janela (from_date, until_date) e segue desta
+        # página; avançar from_date para o updated do último documento
+        # repetiria a página (o filtro é inclusivo) ou pularia documentos
+        # com o mesmo updated.
+        self.page = 1
         self.domain = domain
         self.collection_acron = collection_acron
+        # Datas e corte do counter_dict v2:
+        # - o OPAC filtra por updated, em UTC, com begin_date <= updated <= end_date
+        #   (limites inclusivos) e precisão de milissegundos (BSON);
+        # - updated retorna com microssegundos (ex.: 2026-10-28T02:42:17.464000)
+        #   e é guardado em ArticleSource.source_date;
+        # - usar o source_date de uma coleta como from_date da seguinte inclui
+        #   novamente o documento do limite (não há perda, só repetição);
+        #   ex.: from_date=...02:42:17.464 inclui updated=...02:42:17.464000,
+        #   from_date=...02:42:17.465 não inclui.
         self.from_date = from_date or "2000-01-01"
-        self.until_date = until_date or datetime.utcnow().isoformat()[:10]
+        # com hora: uma data sem hora (YYYY-MM-DD) equivale à meia-noite e
+        # excluiria os documentos atualizados no próprio dia.
+        # Truncada em segundos: documentos atualizados na fração de segundo
+        # final ficam para a próxima coleta.
+        self.until_date = until_date or datetime.utcnow().isoformat(
+            timespec="seconds"
+        )
         self.limit = limit or 100
         self.timeout = timeout or 5
         self.verify = verify
+        self.journal = journal
+        self.stop = stop
 
-    def harvest_documents(self) -> Generator[Dict[str, Any], None, None]:
+    def _harvest_documents(self) -> Generator[Dict[str, Any], None, None]:
         """
-        Função geradora que retorna documentos do OPAC.
+        Função geradora que retorna documentos do OPAC
+        (counter_dict v2: documentos ordenados por data de atualização).
 
         Yields:
             Dict contendo:
@@ -184,108 +361,183 @@ class OPACHarvester:
                 - publication_date: Data de publicação
                 - publication_year: Ano de publicação
                 - xml_url: URL para obter o XML completo
+                - origin_date: Data (YYYY-MM-DD) de atualização ou criação
+                - updated: Data e hora (ISO 8601, com microssegundos) de
+                  atualização ou criação
                 - source_type: 'opac'
                 - metadata: Metadados adicionais do documento
         """
-        page = 1
         total_pages = None
 
+        # Constrói URL
+        params = {
+            "begin_date": self.from_date,
+            "end_date": self.until_date,
+            "limit": self.limit,
+        }
+        if self.journal:
+            params["journal"] = self.journal
+        main_url = f"{self.domain}/api/v2/counter_dict?{urlencode(params)}"
+
         while True:
+            if self._must_stop():
+                return
+            page = self.page
+            url = f"{main_url}&page={page}"
+            logging.info(f"Fetching OPAC documents from: {url}")
+
             try:
-                # Constrói URL
-                url = (
-                    f"{self.domain}/api/v1/counter_dict?"
-                    f"end_date={self.until_date}&begin_date={self.from_date}"
-                    f"&limit={self.limit}&page={page}"
+                # verify=False é necessário para evitar erros de SSL em ambientes
+                # onde o certificado do OPAC não é reconhecido
+                response = fetch_data(
+                    url, json=True, timeout=self.timeout, verify=self.verify
                 )
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as e:
+                if total_pages is None:
+                    # sem a primeira página buscada não se sabe o total de
+                    # páginas
+                    self._register_error(
+                        "Unable to fetch the first page: harvest stopped",
+                        url=url,
+                        exception=e,
+                        page=page,
+                    )
+                    break
+                self._register_error(
+                    "Unable to fetch page", url=url, exception=e, page=page
+                )
+                response = None
 
-                logging.info(f"Fetching OPAC documents from: {url}")
-
-                # Faz requisição
-                # verify=False é necessário para evitar erros de SSL em ambientes onde o certificado do OPAC não é reconhecido
-                response = fetch_data(url, json=True, timeout=self.timeout, verify=self.verify)
-
-                # Define total de páginas na primeira iteração
+            if response is not None:
+                # Define total de páginas na primeira resposta
                 if total_pages is None:
                     total_pages = response.get("pages", 0)
                     logging.info(f"Total pages to process: {total_pages}")
 
-                documents = response.get("documents", {})
+                documents = response.get("documents") or []
 
                 if not documents:
-                    logging.info(f"No documents found on page {page}")
-                    break
-
-                for pid_v3, item in documents.items():
-                    # Valida dados mínimos
-                    if not pid_v3 or not item.get("journal_acronym"):
-                        logging.warning(f"Invalid document data: {item}")
-                        continue
-
-                    # Constrói URL do XML
-                    journal_acron = item["journal_acronym"]
-                    xml_url = f"{self.domain}/j/{journal_acron}/a/{pid_v3}/?format=xml"
-
-                    # Extrai data de origem
-                    origin_date = self._parse_gmt_date(
-                        item.get("update") or item.get("create")
+                    if not total_pages or page >= total_pages:
+                        logging.info(f"No documents found on page {page}")
+                        break
+                    self._register_error(
+                        f"Page without documents (total pages: {total_pages})",
+                        url=url,
+                        page=page,
                     )
 
-                    # Extrai ano de publicação
-                    pub_date = item.get("publication_date", "")
-                    publication_year = pub_date[:4] if len(pub_date) >= 4 else None
+                for item in documents:
+                    try:
+                        document = self._build_document(item)
+                    except SoftTimeLimitExceeded:
+                        raise
+                    except Exception as e:
+                        self._register_error(
+                            "Unable to read document data",
+                            url=url,
+                            exception=e,
+                            page=page,
+                            item=item,
+                        )
+                        continue
+                    if document:
+                        yield document
 
-                    # Monta dicionário padronizado
-                    document = {
-                        "pid_v1": item.get("pid_v1"),
-                        "pid_v2": item.get("pid_v2"),
-                        "pid_v3": pid_v3,
-                        "collection_acron": self.collection_acron,
-                        "journal_acron": journal_acron,
-                        "publication_date": pub_date,
-                        "publication_year": publication_year,
-                        "url": xml_url,
-                        "source_type": "opac",
-                        "metadata": {
-                            "aop_pid": item.get("aop_pid"),
-                            "default_language": item.get("default_language"),
-                            "created_at": self._parse_gmt_date(item.get("create")),
-                            "updated_at": self._parse_gmt_date(item.get("update")),
-                            "origin_date": origin_date,
-                            "raw_data": item,
-                            "harvested_at": datetime.utcnow().isoformat(),
-                        },
-                    }
-
-                    yield document
-
-                # Verifica se deve continuar
-                page += 1
-                if total_pages and page > total_pages:
-                    logging.info(f"Completed all {total_pages} pages")
-                    break
-
-            except Exception as e:
-                logging.error(f"Error harvesting OPAC documents on page {page}: {e}")
+            # página concluída: todos os documentos já foram entregues
+            self.page += 1
+            if self.stop and self.page > self.stop:
+                break
+            if total_pages and self.page > total_pages:
+                logging.info(f"Completed all {total_pages} pages")
+                break
+            if not total_pages and response is None:
                 break
 
-    def _parse_gmt_date(self, date_str: Optional[str]) -> Optional[str]:
+    def _checkpoint(self):
+        return {
+            "from_date": self.from_date,
+            "until_date": self.until_date,
+            "page": self.page,
+        }
+
+    def resume(self, state):
+        state = state or {}
+        self.from_date = state.get("from_date") or self.from_date
+        self.until_date = state.get("until_date") or self.until_date
+        self.page = state.get("page") or 1
+
+    def _build_document(self, item):
+        pid_v3 = item.get("aid") or item.get("pid_v3")
+        # Valida dados mínimos
+        if not pid_v3 or not item.get("journal_acronym"):
+            self._register_error(
+                "Invalid document data: missing pid_v3 or journal_acronym",
+                item=item,
+            )
+            return None
+
+        # Constrói URL do XML
+        journal_acron = item["journal_acronym"]
+        xml_url = f"{self.domain}/j/{journal_acron}/a/{pid_v3}/?format=xml"
+
+        # Extrai data de origem
+        created = self._parse_iso_datetime(item.get("created"))
+        updated = self._parse_iso_datetime(item.get("updated")) or created
+        origin_date = updated and updated[:10]
+
+        # Extrai ano de publicação
+        pub_date = item.get("publication_date", "")
+        publication_year = pub_date[:4] if len(pub_date) >= 4 else None
+
+        # Monta dicionário padronizado
+        return {
+            "pid_v1": item.get("pid_v1"),
+            "pid_v2": item.get("pid_v2"),
+            "pid_v3": pid_v3,
+            "collection_acron": self.collection_acron,
+            "journal_acron": journal_acron,
+            "publication_date": pub_date,
+            "publication_year": publication_year,
+            "url": xml_url,
+            "origin_date": origin_date,
+            "updated": updated,
+            "source_type": "opac",
+            # True ou False (v2: is_public; v1: status)
+            "is_public": (
+                item["is_public"] if "is_public" in item else item.get("status")
+            ),
+            "metadata": {
+                "aop_pid": item.get("aop_pid"),
+                "default_language": item.get("default_language"),
+                "created_at": created,
+                "updated_at": updated,
+                "origin_date": origin_date,
+                "raw_data": item,
+                "harvested_at": datetime.utcnow().isoformat(),
+            },
+        }
+
+    def _parse_iso_datetime(self, date_str: Optional[str]) -> Optional[str]:
         """
-        Converte data GMT para formato ISO.
+        Valida e normaliza data ISO 8601 retornada pelo counter_dict v2.
 
         Args:
-            date_str: String de data no formato GMT (ex: "Sat, 28 Nov 2020 23:42:43 GMT")
+            date_str: String de data ISO 8601 (ex: "2020-11-28T23:42:43.464000")
 
         Returns:
-            Data no formato ISO (YYYY-MM-DD) ou None se falhar
+            Data e hora no formato ISO, com microssegundos
+            (ex: "2020-11-28T23:42:43.464000") ou None se falhar
         """
         if not date_str:
             return None
 
         try:
-            dt = datetime.strptime(date_str, "%a, %d %b %Y %H:%M:%S %Z")
-            return dt.isoformat()[:10]
+            return datetime.fromisoformat(date_str).isoformat(
+                timespec="microseconds"
+            )
         except (ValueError, TypeError) as e:
-            logging.warning(f"Failed to parse GMT date '{date_str}': {e}")
+            logging.warning(f"Failed to parse ISO date '{date_str}': {e}")
             return None
 

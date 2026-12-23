@@ -2,6 +2,7 @@ import logging
 import sys
 
 from django.contrib.auth import get_user_model
+from django.db.models import Count, F, Q
 
 from config import celery_app
 from core.utils.utils import _get_user
@@ -9,7 +10,8 @@ from collection.models import Collection
 from issue import controller
 from issue.articlemeta.loader import harvest_issue_identifiers, harvest_and_load_issue
 from issue.articlemeta.loader import create_issue_from_am_issue, load_issue_sections, load_issue_titles, load_bibliographic_strips, get_issue_data_from_am_issue
-from issue.models import AMIssue
+from issue.exceptions import IssueLegacyKeyConflictError
+from issue.models import AMIssue, Issue
 from tracker.models import UnexpectedEvent
 
 
@@ -404,14 +406,18 @@ def task_update_issues_from_amissue(
         user = _get_user(request=self.request, user_id=user_id, username=username)
         
         try:
-            # Limpar AMIssue órfãos (sem data e sem URL)
-            AMIssue.objects.filter(data__isnull=True, url__isnull=True).delete()
+            # Limpar AMIssue órfãos (sem data, sem URL e sem Issue).
+            # AMIssue sem data e sem URL mas com new_record são chaves legadas
+            # de Issue que não existe no ArticleMeta e devem ser mantidos
+            AMIssue.objects.filter(
+                data__isnull=True, url__isnull=True, new_record__isnull=True
+            ).delete()
         except Exception:
             pass
 
         # Construir filtros para AMIssue
         filters = {}
-        
+
         if collection_acron:
             try:
                 collection = Collection.objects.get(acron3=collection_acron)
@@ -443,7 +449,10 @@ def task_update_issues_from_amissue(
                 filters["data__isnull"] = True
 
         # Obter queryset de AMIssue
-        am_issues = AMIssue.objects.filter(**filters)
+        # AMIssue criados ou editados no core (allow_import_from_am=False) não
+        # são processados aqui. Os demais sem url ou sem data são recoletados
+        # (url montada a partir de collection e pid)
+        am_issues = AMIssue.objects.filter(**filters).exclude(allow_import_from_am=False)
         
         if not am_issues.exists():
             result = {
@@ -471,15 +480,8 @@ def task_update_issues_from_amissue(
                 stats["processed"] += 1
                 
                 # Extrair dados do AMIssue para aplicar filtros adicionais
+                # (falha levanta exceção, registrada abaixo)
                 issue_data = get_issue_data_from_am_issue(am_issue, user)
-                if not issue_data:
-                    stats["errors"] += 1
-                    stats["error_details"].append({
-                        "am_issue_id": am_issue.id,
-                        "pid": am_issue.pid,
-                        "error": "Unable to extract issue data from AMIssue"
-                    })
-                    continue
                 
                 # Aplicar filtros específicos do Issue
                 should_skip = False
@@ -500,7 +502,12 @@ def task_update_issues_from_amissue(
                 existing_issue = am_issue.new_record
                 
                 if existing_issue and not force_update:
-                    # Issue já existe e não estamos forçando update
+                    # Issue já existe e não estamos forçando update; carrega
+                    # somente as sections que faltam (ex.: falha na criação)
+                    if not existing_issue.table_of_contents.filter(
+                        journal_toc__collection=am_issue.collection
+                    ).exists():
+                        load_issue_sections(user, existing_issue, am_issue, issue_data, collection=am_issue.collection)
                     continue
                 
                 if existing_issue and force_update:
@@ -585,3 +592,85 @@ def task_update_issues_from_amissue(
         
         # Re-raise para que o Celery possa tratar a exceção adequadamente
         raise
+
+@celery_app.task(bind=True, name="task_complete_issue_legacy_keys")
+def task_complete_issue_legacy_keys(
+    self,
+    user_id=None,
+    username=None,
+    collection_acron_list=None,
+    year=None,
+):
+    """
+    Percorre os Issue sem AMIssue em alguma das coleções do periódico e
+    completa as chaves legadas (ver Issue.complete_legacy_keys):
+
+    - vincula o AMIssue existente (sem Issue) da coleção
+    - se não existe AMIssue e a coleção tem platform_status="new", cria o
+      AMIssue (allow_import_from_am=False, allow_export_to_am=True)
+
+    Args:
+        collection_acron_list: restringe às coleções informadas (opcional)
+        year: restringe aos Issue do ano informado (opcional)
+
+    Returns:
+        dict: totais de processed, linked, created, not_found, conflicts e
+        errors
+    """
+    user = _get_user(request=self.request, user_id=user_id, username=username)
+
+    sj_filter = Q(journal__scielojournal__collection__isnull=False)
+    legacy_filter = Q()
+    if collection_acron_list:
+        sj_filter &= Q(journal__scielojournal__collection__acron3__in=collection_acron_list)
+        legacy_filter = Q(legacy_issue__collection__acron3__in=collection_acron_list)
+
+    issues = Issue.objects.filter(journal__isnull=False)
+    if year:
+        issues = issues.filter(year=year)
+    # Issue com menos AMIssue (por coleção) do que coleções do periódico
+    issues = (
+        issues.annotate(
+            n_collections=Count(
+                "journal__scielojournal__collection", filter=sj_filter, distinct=True
+            ),
+            n_legacy_collections=Count(
+                "legacy_issue__collection", filter=legacy_filter, distinct=True
+            ),
+        )
+        .filter(n_collections__gt=F("n_legacy_collections"))
+        .select_related("journal")
+        .order_by("id")
+    )
+
+    stats = {
+        "processed": 0,
+        "linked": 0,
+        "created": 0,
+        "not_found": 0,
+        "conflicts": 0,
+        "errors": 0,
+    }
+    for issue in issues.iterator():
+        stats["processed"] += 1
+        try:
+            result = issue.complete_legacy_keys(
+                user, collection_acron_list=collection_acron_list
+            )
+            for key, items in result.items():
+                stats[key] += len(items)
+            if result["conflicts"]:
+                raise IssueLegacyKeyConflictError(issue, result["conflicts"])
+        except Exception as e:
+            if not isinstance(e, IssueLegacyKeyConflictError):
+                stats["errors"] += 1
+            UnexpectedEvent.create(
+                exception=e,
+                exc_traceback=sys.exc_info()[2],
+                item=f"issue:{issue.id}",
+                action="issue.tasks.task_complete_issue_legacy_keys",
+                detail={"issue_id": issue.id, "issue": str(issue)},
+            )
+
+    logger.info(f"task_complete_issue_legacy_keys: {stats}")
+    return stats

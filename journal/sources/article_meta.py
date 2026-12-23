@@ -31,6 +31,8 @@ def _get_collection_journals(offset=None, limit=None, collection=None, verify=Fa
 
 
 def _fetch_and_store_journal(collection, issn, obj_collection, user, verify=False):
+    if not issn:
+        return
     url_journal = f"https://articlemeta.scielo.org/api/v1/journal/?collection={collection}&issn={issn}"
     data_journal = fetch_data(url_journal, json=True, timeout=30, verify=verify)
     AMJournal.create_or_update(
@@ -62,7 +64,8 @@ def process_journal_article_meta(collection, limit, user, journal_issn_list=None
 
 
 def _register_journal_data(user, collection_acron3, journal_issn_list=None):
-    journals = AMJournal.objects.filter(collection__acron3=collection_acron3)
+    # AMJournal que não aceita dados do ArticleMeta não atualiza Journal
+    journals = AMJournal.objects.filter(collection__acron3=collection_acron3).exclude(allow_import_from_am=False)
     if journal_issn_list:
         journals = journals.filter(pid__in=journal_issn_list)
     for journal_am in journals:
@@ -195,7 +198,7 @@ def _register_journal_data(user, collection_acron3, journal_issn_list=None):
                 detail={
                     "function": "journal.sources.article_meta._register_journal_data",
                     "collection": collection_acron3,
-                    "issn": journal_am.scielo_issn,  # Mudança aqui: scielo_issn -> pid
+                    "issn": journal_am.pid,
                     "data_journal": journal_am.data,
                 },
             )
@@ -233,7 +236,7 @@ def _register_journal_data(user, collection_acron3, journal_issn_list=None):
                 detail={
                     "function": "journal.sources.article_meta._register_journal_data",
                     "collection": collection_acron3,
-                    "issn": journal_am.scielo_issn,  # Mudança aqui: scielo_issn -> pid
+                    "issn": journal_am.pid,
                     "data_journal": journal_am.data,
                 },
             )

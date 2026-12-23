@@ -5,9 +5,12 @@ import traceback
 from datetime import datetime
 from functools import cached_property
 
+from django.conf import settings
+from django.contrib.postgres.indexes import GinIndex
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, models
 from django.db.models import Q, Count, Min
+from django.db.models.fields.json import KeyTransform
 from django.db.utils import DataError
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -23,6 +26,10 @@ from wagtailautocomplete.edit_handlers import AutocompletePanel
 from packtools.sps.libs.requester import NonRetryableError
 
 from article import choices
+from article.exceptions import (
+    ArticlePidV2IssuePIDMismatchError,
+    ArticlePidV2JournalNotFoundError,
+)
 from article.utils.url_builder import ArticleURLBuilder
 from collection.models import Collection
 from core.forms import CoreAdminModelForm
@@ -37,13 +44,14 @@ from core.models import (
     TextLanguageMixin,
     CharFieldLangMixin,
 )
-from core.utils.utils import NonRetryableError, fetch_data
+from core.utils.utils import NonRetryableError, check_url_availability
 from doi.models import DOI
 from doi_manager.models import CrossRefConfiguration
 from institution.models import Publisher, Sponsor
+from issue.exceptions import IssueLegacyPIDNotFoundError
 from issue.models import Issue, TableOfContents
 from journal.models import Journal, SciELOJournal
-from pid_provider.choices import PPXML_STATUS_DONE
+from pid_provider import choices as pid_provider_choices
 from pid_provider.models import PidProviderXML
 from pid_provider.provider import PidProvider
 from location.models import Location
@@ -87,15 +95,31 @@ class AMArticle(BaseLegacyRecord):
         related_name="legacy_article",
     )
 
-    panels = [
-        AutocompletePanel("collection"),
+    # collection e pid são definidos somente pelo sistema (importação do
+    # ArticleMeta ou geração automática); campos read_only são excluídos
+    # do form, então o usuário não os altera na criação nem na edição.
+    panels_legacy_article = [
+        AutocompletePanel("collection", read_only=True),
         FieldPanel("new_record"),
-        FieldPanel("pid"),
+        FieldPanel("pid", read_only=True),
+        FieldPanel("allow_import_from_am"),
+        FieldPanel("allow_export_to_am"),
         FieldPanel("status"),
+    ]
+
+    panels_articlemeta = [
         FieldPanel("processing_date"),
         FieldPanel("url"),
         FieldPanel("data", read_only=True),
     ]
+
+    edit_handler = TabbedInterface(
+        [
+            ObjectList(panels_legacy_article, heading=_("Legacy article")),
+            ObjectList(panels_articlemeta, heading=_("ArticleMeta")),
+        ]
+    )
+
 
     class Meta:
         verbose_name = _("Legacy article")
@@ -356,6 +380,11 @@ class Article(
             models.Index(fields=["days_preprint_to_published"]),
             models.Index(fields=["days_receive_to_published"]),
             models.Index(fields=["days_receive_to_published_estimated"]),
+            # filtro por errors__failed_attributes__contains (admin e recarga)
+            GinIndex(
+                KeyTransform("failed_attributes", "errors"),
+                name="article_failed_attributes_gin",
+            ),
         ]
 
     def __unicode__(self):
@@ -363,6 +392,11 @@ class Article(
 
     def __str__(self):
         return self.sps_pkg_name or self.pid_v3 or f"{self.doi.first()}" or self.title
+
+    def failed_attributes(self):
+        return ", ".join((self.errors or {}).get("failed_attributes") or [])
+
+    failed_attributes.short_description = _("Attributes with load errors")
 
     @cached_property
     def xml_with_pre(self):
@@ -377,6 +411,28 @@ class Article(
             return self.xml_with_pre.xmltree
         except AttributeError:
             return PidProvider.get_xmltree(self.pid_v3)
+
+    def create_or_update_article_visual_counts(self, user, xmltree=None, errors=None):
+        """
+        Calcula/Recalcula fig, table-wrap, fórmulas e graphics a partir do XML do artigo.
+        """
+        # Evita importação circular.
+        from article.sources.xmlsps import create_or_update_article_counts
+
+        if errors is None:
+            errors = []
+        if xmltree is None:
+            pp_xml = self.pp_xml
+            if not pp_xml:
+                raise ValueError(f"Article {self.pk} has no associated XML")
+            xml_with_pre = pp_xml.xml_with_pre
+            if not xml_with_pre:
+                raise ValueError(
+                    f"Unable to get XML to count visual elements from {pp_xml}"
+                )
+            xmltree = xml_with_pre.xmltree
+        create_or_update_article_counts(xmltree, self, user, errors)
+        return errors
 
     @cached_property
     def collections(self):
@@ -447,8 +503,7 @@ class Article(
         try:
             return descriptive_format(**leg_dict)
         except Exception as ex:
-            logging.exception("Erro on article %s, error: %s" % (self.pid_v2, ex))
-            return ""
+            return str(leg_dict)
 
     @property
     def pub_date(self):
@@ -532,7 +587,6 @@ class Article(
         handle_multiple=True,
     ):
         try:
-            logging.info(f"create: {pid_v3} {sps_pkg_name}")
             obj = cls()
             obj.pid_v3 = pid_v3
             obj.sps_pkg_name = sps_pkg_name
@@ -554,7 +608,6 @@ class Article(
         sps_pkg_name=None,
         handle_multiple=False,
     ):
-        logging.info(f"Article.get_or_create: {user} {pid_v3} {sps_pkg_name}")
         try:
             return cls.get(
                 pid_v3=pid_v3,
@@ -597,49 +650,112 @@ class Article(
         return bool(self.journal) and self.journal.is_indexed_at(db_acronym)
 
     def create_legacy_keys(self, user=None, force_update=False):
+        """
+        Cria AMArticle (collection, pid_v2) para as coleções do artigo, isto
+        é, as coleções do periódico cujo issn_scielo é o do pid_v2.
+
+        Exige o AMIssue (PID do fascículo) do Issue em cada uma dessas
+        coleções. Para coleções platform_status="new" (Issue não existe no
+        ArticleMeta), o AMIssue que falta é gerado (Issue.create_legacy_keys).
+        Valida todas as coleções antes de criar: em caso de erro nada é criado.
+
+        Raises:
+            ArticlePidV2JournalNotFoundError: issn do pid_v2 não corresponde a
+                nenhum SciELOJournal do periódico
+            IssueLegacyPIDNotFoundError: falta AMIssue em coleções do artigo
+            ArticlePidV2IssuePIDMismatchError: pid_v2 não é do fascículo
+        """
+        if not self.pid_v2:
+            # este valor deve vir pela importação do AM ou
+            # pelo upload (migração ou alimentação direta)
+            # via solicitação de pid para o pid provider
+            return
+        if not self.journal or not self.issue:
+            raise ValueError(f"{self} requires journal and issue to create legacy keys")
+
+        collections = [
+            sj.collection
+            for sj in self.journal.scielojournal_set.select_related("collection")
+            .filter(issn_scielo=self.pid_v2[1:10])
+            .exclude(collection__isnull=True)
+        ]
+        if not collections:
+            raise ArticlePidV2JournalNotFoundError(self)
+
         if not force_update:
-            if self.legacy_article.count() == self.journal.scielojournal_set.count():
+            done = set(
+                self.legacy_article.filter(
+                    pid=self.pid_v2, collection__in=collections
+                ).values_list("collection_id", flat=True)
+            )
+            if done == {c.id for c in collections}:
                 return
 
-        # garante que a issue tenha suas chaves legadas criadas
-        self.issue.create_legacy_keys(user, force_update)
+        am_issues = self._get_am_issues(user, collections)
 
-        for issue_key in self.issue.get_legacy_keys():
-            collection = issue_key["collection"]
-            issue_pid = issue_key["pid"]
-            if not self.pid_v2:
-                # este valor deve vir pela importação do AM ou
-                # pelo upload (migração ou alimentação direta)
-                # via solicitação de pid para o pid provider
-                continue
-            if self.pid_v2 and issue_pid in self.pid_v2:
-                am_article = AMArticle.create_or_update(
-                    self.pid_v2, collection, None, user, status="done"
+        missing = [c.acron3 for c in collections if c.id not in am_issues]
+        if missing:
+            raise IssueLegacyPIDNotFoundError(self.issue, missing)
+
+        issue_pid = self.pid_v2[1:18]
+        mismatches = [
+            {"collection": c.acron3, "issue_pid": am_issues[c.id].pid}
+            for c in collections
+            if am_issues[c.id].pid != issue_pid
+        ]
+        if mismatches:
+            raise ArticlePidV2IssuePIDMismatchError(self, mismatches)
+
+        for collection in collections:
+            am_issue = am_issues[collection.id]
+            try:
+                am_article = AMArticle.get(self.pid_v2, collection)
+            except AMArticle.DoesNotExist:
+                # AMArticle gerado no core herda as flags do fascículo
+                # (fascículo criado no core não existe no ArticleMeta e é
+                # exportado); flags de registro existente não são alteradas
+                am_article = AMArticle.create(
+                    self.pid_v2,
+                    collection,
+                    user=user,
+                    status="done",
+                    allow_import_from_am=am_issue.allow_import_from_am,
+                    allow_export_to_am=am_issue.allow_export_to_am,
                 )
-                self.legacy_article.add(am_article)
+            self.legacy_article.add(am_article)
 
-    def get_legacy_keys(self, collection_acron_list=None, is_active=None):
-        params = {}
-        if collection_acron_list:
-            params["collection__acron3__in"] = collection_acron_list
-        if is_active:
-            params["collection__is_active"] = bool(is_active)
-        data = {}
-        for item in self.legacy_article.filter(**params):
-            data[item.collection.acron3] = item.legacy_keys
-        if not data:
-            UnexpectedEvent.create(
-                exception=ValueError("No legacy keys found for article"),
-                detail={
-                    "operation": "Article.get_legacy_keys",
-                    "article": str(self),
-                    "collection_acron_list": collection_acron_list,
-                    "is_active": is_active,
-                    "params": params,
-                    "legacy_article_count": self.legacy_article.count(),
-                },
-            )
-        return list(data.values())
+    def _get_am_issues(self, user, collections):
+        """
+        Retorna {collection_id: AMIssue} do Issue nas coleções informadas,
+        gerando os que faltam nas coleções platform_status="new".
+        """
+        am_issues = {
+            item.collection_id: item
+            for item in self.issue.legacy_issue.filter(collection__in=collections)
+        }
+        if any(
+            c.platform_status == "new" and c.id not in am_issues for c in collections
+        ):
+            self.issue.create_legacy_keys(user, platform_status_list=("new",))
+            am_issues = {
+                item.collection_id: item
+                for item in self.issue.legacy_issue.filter(collection__in=collections)
+            }
+        return am_issues
+
+    def get_legacy_keys(self, collection_acron_list=None, is_active=None, allow_export_to_am=None):
+        """
+        Raises:
+            LegacyKeysNotFoundError, LegacyKeysExportNotAllowedError
+            (ver BaseLegacyRecord.select_legacy_keys)
+        """
+        return AMArticle.select_legacy_keys(
+            self,
+            self.legacy_article,
+            collection_acron_list=collection_acron_list,
+            is_active=is_active,
+            allow_export_to_am=allow_export_to_am,
+        )
 
     def select_collections(self, collection_acron_list=None, is_activate=None):
         if not self.journal:
@@ -730,8 +846,19 @@ class Article(
 
     @property
     def urls_data(self):
+        return self.get_urls_data()
+
+    def get_urls_data(self, collection=None):
+        """
+        URLs (classic e new) do artigo nas coleções do periódico. Com
+        collection, monta somente as URLs desta coleção (evita consultar
+        legacy_article das demais).
+        """
         urls = []
-        for sj in self.journal.scielojournal_set.select_related("collection").all():
+        scielo_journals = self.journal.scielojournal_set.select_related("collection")
+        if collection:
+            scielo_journals = scielo_journals.filter(collection=collection)
+        for sj in scielo_journals:
             try:
                 pid_v2 = (
                     self.legacy_article.filter(collection=sj.collection).first().pid
@@ -761,24 +888,48 @@ class Article(
             params["collection"] = collection
         if collection_acron_list:
             params["collection__acron3__in"] = collection_acron_list
-        logging.info(f"get_availability {params}")
         return self.article_availability.filter(available=True, **params)
 
-    def check_availability(self, user, force_update=False):
+    def check_availability(
+        self,
+        user,
+        force_update=False,
+        timeout=None,
+        published_collection_ids=None,
+        collection=None,
+    ):
+        """
+        published_collection_ids: coleções em que a coleta em andamento já
+        comprova que o documento está publicado (ex.: o OPAC acabou de listá-lo
+        como público). As URLs dessas coleções não são consultadas; as demais,
+        sim. Não usar dados gravados de coletas anteriores: a fonte do XML e a
+        publicação podem ter mudado desde então.
+
+        collection: limita a verificação às URLs desta coleção (as URLs das
+        demais coleções não são consultadas nem removidas). Sem collection,
+        verifica todas as coleções do artigo.
+        """
         try:
             if not self.is_pp_xml_valid():
                 return False
 
-            if not force_update and self.is_available():
-                return True
+            if (
+                not force_update
+                and self.is_available(collection=collection)
+                and not self.is_availability_outdated(collection=collection)
+            ):
+                return self.mark_as_available()
 
-            event = None
-            urls = []
-            for item in self.article_availability.all():
-                urls.append(item.url)
+            urls = [
+                item.url
+                for item in self.article_availability.all()
+                if not collection or item.collection_id == collection.id
+            ]
 
-            event = self.add_event(user, _("register urls"))
-            for item in self.urls_data:
+            published_collection_ids = set(published_collection_ids or ())
+            for item in self.get_urls_data(collection=collection):
+                if collection and item["collection"].id != collection.id:
+                    continue
                 if item["url"] in urls:
                     urls.remove(item["url"])
                 ArticleAvailability.create_or_update(
@@ -788,23 +939,51 @@ class Article(
                     url=item["url"],
                     fmt=item["format"],
                     lang=item.get("lang"),
+                    timeout=timeout,
+                    published_by_source=(
+                        item["collection"].id in published_collection_ids
+                    ),
                 )
             if urls:
                 self.article_availability.filter(url__in=urls).delete()
             return self.mark_as_available()
         except Exception as e:
             exc_type, exc_value, exc_traceback = sys.exc_info()
-            if event:
-                event.finish(completed=False, exceptions=traceback.format_exc())
-            else:
-                UnexpectedEvent.create(
-                    item=str(self),
-                    exception=e,
-                    exc_traceback=exc_traceback,
-                    detail=dict(
-                        function="article.models.Article.check_availability",
-                    ),
-                )
+            UnexpectedEvent.create(
+                action="article.models.Article.check_availability",
+                item=str(self),
+                exception=e,
+                exc_traceback=exc_traceback,
+                detail={
+                    "collection": collection and collection.acron3,
+                    "traceback": traceback.format_exc(),
+                },
+            )
+
+    def is_availability_outdated(self, collection=None):
+        """
+        Indica se os registros de disponibilidade (da coleção, se informada)
+        precisam ser reconsultados:
+        o PidProviderXML foi atualizado depois da verificação mais antiga
+        (XML novo/alterado ou dados de registro alterados; XML idêntico não
+        regrava o PidProviderXML, ver PidProviderXML.is_updated).
+        Sem registros, está desatualizado.
+
+        No pipeline, load_article grava o PidProviderXML (mark_as_done) antes
+        de check_availability, portanto a verificação feita em seguida fica
+        mais recente que PidProviderXML.updated.
+        """
+        records = self.article_availability.all()
+        if collection:
+            records = records.filter(collection=collection)
+        oldest_check = records.aggregate(oldest=Min("updated"))["oldest"]
+        if not oldest_check:
+            return True
+
+        pp_xml_updated = self.pp_xml and self.pp_xml.updated
+        if pp_xml_updated and pp_xml_updated > oldest_check:
+            return True
+        return False
 
     def mark_as_available(self):
         save = False
@@ -825,11 +1004,11 @@ class Article(
                 save = True
         if save:
             self.save()
-        return self.is_public
+        return bool(self.is_public)
 
-    def is_available(self, collection_acron_list=None, fmt=None):
+    def is_available(self, collection_acron_list=None, fmt=None, collection=None):
         return self.get_availability(
-            fmt=fmt, collection_acron_list=collection_acron_list
+            fmt=fmt, collection_acron_list=collection_acron_list, collection=collection
         ).exists()
 
     def new_available(self, collection_acron_list=None):
@@ -1276,11 +1455,13 @@ class DocumentAbstract(TextLanguageMixin, CommonControlField, Orderable):
         article,
         language,
         text,
+        rich_text=None,
     ):
         try:
             obj = cls()
             obj.creator = user
             obj.plain_text = text or obj.plain_text
+            obj.rich_text = rich_text or obj.rich_text
             obj.article = article or obj.article
             obj.language = language or obj.language
             obj.save()
@@ -1307,7 +1488,7 @@ class DocumentAbstract(TextLanguageMixin, CommonControlField, Orderable):
             obj.save()
             return obj
         except cls.DoesNotExist:
-            return cls.create(user, article, language, text)
+            return cls.create(user, article, language, text, rich_text)
 
 
 class ArticleEventType(CommonControlField):
@@ -1386,8 +1567,23 @@ class ArticleHistory(CommonControlField):
         )
 
 
-class ArticleCountType(CommonControlField):
-    code = models.CharField(_("Code"), blank=True, null=True, max_length=20)
+class ArticleCountType(models.Model):
+    TYPE_FIG = "fig"
+    TYPE_DISP_FORMULA = "disp-formula"
+    TYPE_TABLE_WRAP = "table-wrap"
+    TYPE_GRAPHIC = "graphic"
+    TYPE_INLINE_GRAPHIC = "inline-graphic"
+    TYPE_INLINE_FORMULA = "inline-formula"
+    VISUAL_TYPES = (
+        TYPE_FIG,
+        TYPE_DISP_FORMULA,
+        TYPE_TABLE_WRAP,
+        TYPE_GRAPHIC,
+        TYPE_INLINE_GRAPHIC,
+        TYPE_INLINE_FORMULA,
+    )
+
+    code = models.CharField(_("Code"), blank=True, null=True, max_length=20, unique=True)
 
     class Meta:
         indexes = [
@@ -1404,24 +1600,14 @@ class ArticleCountType(CommonControlField):
     def __str__(self):
         return "%s" % self.code
 
-    @property
-    def data(self):
-        return dict(article_count_type__code=self.code)
-
-    @classmethod
-    def get_or_create(cls, code, user):
-        try:
-            return cls.objects.get(code=code)
-        except cls.DoesNotExist:
-            article_count_type = cls()
-            article_count_type.code = code
-            article_count_type.creator = user
-            article_count_type.save()
-
-            return article_count_type
-
-
-class ArticleCount(CommonControlField):
+class ArticleCount(models.Model):
+    article = models.ForeignKey(
+        Article,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="counts",
+    )
     count_type = models.ForeignKey(
         ArticleCountType, null=True, blank=True, on_delete=models.SET_NULL
     )
@@ -1434,10 +1620,21 @@ class ArticleCount(CommonControlField):
         blank=True,
     )
 
-    panels = [AutocompletePanel("count_type"), AutocompletePanel("language")]
+    panels = [
+        FieldPanel("article", read_only=True),
+        FieldPanel("count_type", read_only=True),
+        FieldPanel("count", read_only=True),
+        FieldPanel("language", read_only=True),
+    ]
 
     class Meta:
+        unique_together = [("article", "count_type", "language")]
         indexes = [
+            models.Index(
+                fields=[
+                    "article",
+                ]
+            ),
             models.Index(
                 fields=[
                     "count_type",
@@ -1451,10 +1648,10 @@ class ArticleCount(CommonControlField):
         ]
 
     def __unicode__(self):
-        return "%s | %s | %s" % (self.count_type, self.count, self.language)
+        return f"{self.article} | {self.count_type} | {self.count} | {self.language}"
 
     def __str__(self):
-        return "%s | %s | %s" % (self.count_type, self.count, self.language)
+        return f"{self.article} | {self.count_type} | {self.count} | {self.language}"
 
     @property
     def data(self):
@@ -1694,6 +1891,7 @@ class ArticleSource(CommonControlField):
         REPROCESS = "reprocess", _("Reprocess")
         URL_ERROR = "url_error", _("URL Error")
         XML_ERROR = "xml_error", _("XML Error")
+        NOT_PUBLIC = "not_public", _("Not public")
 
     url = models.URLField(
         verbose_name=_("Article URL"),
@@ -1711,7 +1909,9 @@ class ArticleSource(CommonControlField):
     )
     source_date = models.CharField(
         verbose_name=_("Source date"),
-        max_length=10,
+        # data (YYYY-MM-DD) ou data e hora completas (ISO 8601),
+        # ex.: updated do OPAC "2026-10-28T02:42:17"
+        max_length=32,
         null=True,
         blank=True,
         help_text=_("Date of data collection or original data date"),
@@ -1732,14 +1932,16 @@ class ArticleSource(CommonControlField):
         help_text=_("Related PID Provider XML instance"),
     )
     detail = models.JSONField(null=True, blank=True, default=None)
-    am_article = models.ForeignKey(
-        AMArticle,
+    pid = models.CharField(max_length=24, null=True, blank=True)
+    collection = models.ForeignKey(
+        Collection,
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
-        verbose_name=_("Legacy Article"),
-        help_text=_("Related Legacy Article instance"),
+        verbose_name=_("Collection"),
+        help_text=_("Related Collection instance"),
     )
+            
     base_form_class = CoreAdminModelForm
 
     panels = [
@@ -1747,7 +1949,8 @@ class ArticleSource(CommonControlField):
         FieldPanel("file", read_only=True),
         FieldPanel("source_date", read_only=True),
         FieldPanel("status"),
-        FieldPanel("am_article", read_only=True),
+        FieldPanel("collection", read_only=True),
+        FieldPanel("pid", read_only=True),
         FieldPanel("pid_provider_xml", read_only=True),
         FieldPanel("detail", read_only=True),
     ]
@@ -1800,8 +2003,11 @@ class ArticleSource(CommonControlField):
 
         raise ValueError("ArticleSource.get requires url")
 
+    # document["source_type"] dos documentos do OPACHarvester
+    SOURCE_TYPE_OPAC = "opac"
+
     @classmethod
-    def create(cls, user, url=None, source_date=None, am_article=None, force_update=None, auto_solve_pid_conflict=False):
+    def create(cls, user, url=None, source_date=None, collection=None, pid=None, is_public=None, detail=None):
         if not url:
             raise ValueError("ArticleSource.create requires url")
 
@@ -1810,41 +2016,83 @@ class ArticleSource(CommonControlField):
             obj.creator = user
             obj.url = url
             obj.source_date = source_date
-            obj.am_article = am_article
-            obj.status = cls.StatusChoices.PENDING
-            obj.add_pid_provider(user, force_update, auto_solve_pid_conflict=auto_solve_pid_conflict)
+            obj.collection = collection
+            obj.pid = pid
+            obj.detail = detail
+            if is_public is False:
+                obj.status = cls.StatusChoices.NOT_PUBLIC
+            else:
+                obj.status = cls.StatusChoices.PENDING
+            obj.save()
             return obj
         except IntegrityError:
             return cls.get(url=url)
 
     @classmethod
     def create_or_update(
-        cls, user, url=None, source_date=None, am_article=None, force_update=None, auto_solve_pid_conflict=False
+        cls, user, url=None, source_date=None, collection=None, pid=None, force_update=None, auto_solve_pid_conflict=False,
+        is_public=None, detail=None, timeout=None,
     ):
         try:
-            logging.info(
-                f"ArticleSource.create_or_update {url} {source_date} {am_article} {force_update}"
-            )
             obj = cls.get(url=url)
-            if (
-                force_update
-                or (source_date and source_date != obj.source_date)
-                or not obj.is_completed
-            ):
-                obj.updated_by = user
-                obj.source_date = source_date
-                obj.am_article = am_article
-                obj.add_pid_provider(user, force_update, auto_solve_pid_conflict=auto_solve_pid_conflict)
-            return obj
+            changed = obj.update(
+                source_date,
+                collection,
+                pid,
+                is_public,
+            )
         except cls.DoesNotExist:
-            return cls.create(
+            obj = cls.create(
                 user,
                 url=url,
                 source_date=source_date,
-                am_article=am_article,
-                force_update=force_update,
-                auto_solve_pid_conflict=auto_solve_pid_conflict
+                collection=collection,
+                pid=pid,
+                is_public=is_public,
+                detail=detail,
             )
+            changed = True
+        add_pid_provider_changed = obj.add_pid_provider(
+            user, force_update, auto_solve_pid_conflict, timeout=timeout
+        )
+        if changed or add_pid_provider_changed:
+            obj.updated_by = user
+            obj.save()
+        return obj
+    
+    def update(
+        self, 
+        source_date,
+        collection,
+        pid,
+        is_public,
+    ):
+        changed = False
+        if self.source_date != source_date:
+            self.source_date = source_date
+            changed = True
+        if self.collection != collection:
+            self.collection = collection
+            changed = True
+        if self.pid != pid:
+            self.pid = pid
+            changed = True
+        if is_public is False and self.status != ArticleSource.StatusChoices.NOT_PUBLIC:
+            self.status = ArticleSource.StatusChoices.NOT_PUBLIC
+            changed = True
+        elif (
+            is_public is True
+            and self.status == ArticleSource.StatusChoices.NOT_PUBLIC
+        ):
+            self.status = ArticleSource.StatusChoices.PENDING
+            changed = True
+        return changed
+
+    def get_pid_provider_xml_id(self):
+        try:
+            return self.pid_provider_xml.id
+        except AttributeError:
+            pass
 
     @cached_property
     def xml_with_pre(self):
@@ -1855,7 +2103,7 @@ class ArticleSource(CommonControlField):
                 pass
         if self.file and self.file.path and os.path.isfile(self.file.path):
             try:
-                return XMLWithPre.from_file(self.file.path)
+                return list(XMLWithPre.create(path=self.file.path))[0]
             except Exception as e:
                 pass
         if self.url:
@@ -1871,13 +2119,14 @@ class ArticleSource(CommonControlField):
         except Exception:
             pass
 
-    def request_xml(self, detail):
+    def request_xml(self, timeout=None):
         if not self.url:
             raise ValueError("URL is required")
 
-        logging.info(f"ArticleSource.request_xml for {self.url}")
+        # sem timeout informado, vale o padrão do packtools
+        kwargs = {"timeout": timeout} if timeout else {}
         try:
-            xml_with_pre = list(XMLWithPre.create(uri=self.url))[0]
+            xml_with_pre = list(XMLWithPre.create(uri=self.url, **kwargs))[0]
             self.save_file(
                 f"{xml_with_pre.sps_pkg_name}.xml", xml_with_pre.tostring(pretty_print=True)
             )
@@ -1894,7 +2143,7 @@ class ArticleSource(CommonControlField):
         try:
             self.file.delete(save=False)
         except Exception as e:
-            logging.exception(e)
+            pass
         self.file.save(filename, ContentFile(content))
 
     # Métodos para controle de status
@@ -1906,22 +2155,18 @@ class ArticleSource(CommonControlField):
     def mark_as_completed(self):
         """Marca como concluído"""
         self.status = self.StatusChoices.COMPLETED
-        self.save()
 
     def mark_as_error(self):
         """Marca como erro"""
         self.status = self.StatusChoices.ERROR
-        self.save()
 
     def mark_as_url_error(self):
         """Marca como erro de URL"""
         self.status = self.StatusChoices.URL_ERROR
-        self.save()
 
     def mark_as_xml_error(self):
         """Marca como erro de XML"""
         self.status = self.StatusChoices.XML_ERROR
-        self.save()
 
     def mark_for_reprocess(self):
         """Marca para reprocessamento"""
@@ -1961,58 +2206,9 @@ class ArticleSource(CommonControlField):
             status__in=[cls.StatusChoices.PENDING, cls.StatusChoices.REPROCESS]
         )
 
-    @classmethod
-    def get_queryset_to_complete_data(
-        cls,
-        from_date=None,
-        until_date=None,
-        force_update=None,
-        status_list=None,
-        params=None,
+    def add_pid_provider(
+        self, user, force_update=False, auto_solve_pid_conflict=False, timeout=None
     ):
-        params = params or {}
-        if status_list:
-            params["status__in"] = status_list
-        if from_date:
-            params["updated__gte"] = from_date
-        if until_date:
-            params["updated__lte"] = until_date
-
-        if force_update:
-            return cls.objects.filter(**params)
-
-        return cls.objects.filter(
-            Q(pid_provider_xml__isnull=True) | Q(file__isnull=True),
-            **params,
-        )
-
-    @property
-    def is_completed(self):
-        if not self.pid_provider_xml:
-            logging.info(f"Not completed: ArticleSource {self.url} has no pid_provider_xml")
-            return False
-        try:
-            if not self.pid_provider_xml.xml_with_pre:
-                logging.info(f"Not completed: ArticleSource {self.url} has pid_provider_xml but no xml_with_pre")
-                return False
-        except Exception:
-            pass
-        if not self.am_article:
-            logging.info(f"Not completed: ArticleSource {self.url} has no am_article")
-            return False
-        if not self.file:
-            logging.info(f"Not completed: ArticleSource {self.url} has no file")
-            return False
-        if not self.file.path or not os.path.isfile(self.file.path):
-            logging.info(f"Not completed: ArticleSource {self.url} has file path invalid or file does not exist")
-            return False
-        if self.status != ArticleSource.StatusChoices.COMPLETED:
-            self.status = ArticleSource.StatusChoices.COMPLETED
-            self.save()
-        logging.info(f"Completed: ArticleSource {self.url} is completed")
-        return True
-
-    def add_pid_provider(self, user, force_update=False, auto_solve_pid_conflict=False):
         """
         Executa o pipeline de obtenção de XML e registro de PID para este
         ArticleSource. Evita refazer etapas já concluídas, a menos que
@@ -2028,112 +2224,73 @@ class ArticleSource(CommonControlField):
         pid_provider_xml), somente a etapa faltante é executada.
         """
         try:
-            detail = []
-            self.status = ArticleSource.StatusChoices.PENDING
+            changed = False
+            try:
+                if self.status == ArticleSource.StatusChoices.NOT_PUBLIC:
+                    if not force_update:
+                        return changed
 
-            # --- Etapa 1: request_xml ---
-            has_valid_file = (
-                self.file
-                and self.file.name
-                and os.path.isfile(self.file.path)
-            )
+                if force_update or not self.file or not os.path.isfile(self.file.path):
+                    # faz download do xml
+                    self.request_xml(timeout=timeout)
+                    changed = True
 
-            if force_update or not has_valid_file:
-                logging.info(f"Requesting XML for {self.url}")
-                self.request_xml(detail)
-                logging.info(f"XML requested successfully for {self.url}")
-            else:
-                logging.info(
-                    f"Skipping request_xml: file already exists for {self.url}"
-                )
-                detail.append("request_xml skipped (file already exists)")
+                if force_update or not self.pid_provider_xml:
+                    # atribui pid_provider_xml
+                    self.request_pid(
+                        user, force_update, auto_solve_pid_conflict, 
+                    )
+                    changed = True
 
-            # --- Etapa 2: request_pid ---
-            has_pid_provider = self.pid_provider_xml is not None
-
-            if force_update or not has_pid_provider:
-                logging.info(f"Requesting PID for {self.url}")
-                self.request_pid(
-                    user, detail, force_update, auto_solve_pid_conflict
-                )
-                logging.info(
-                    f"PID requested successfully for {self.pid_provider_xml}"
-                )
-            else:
-                logging.info(
-                    f"Skipping request_pid: pid_provider_xml already set "
-                    f"for {self.url}"
-                )
-                detail.append("request_pid skipped (pid_provider_xml already set)")
-
-            self.detail = detail
-            self.mark_as_completed()
-            logging.info(f"ArticleSource {self.status}")
-
-        except XMLException as e:
-            exc_type, exc_value, exc_traceback = sys.exc_info()
-            detail.append(str({"error_type": str(type(e)), "error_message": str(e)}))
-            self.detail = detail
-            self.mark_as_xml_error()
-            logging.info(f"ArticleSource {self.url} marked as XML error")
-        except RequestXMLException as e:
-            exc_type, exc_value, exc_traceback = sys.exc_info()
-            detail.append(str({"error_type": str(type(e)), "error_message": str(e)}))
-            self.detail = detail
-            self.mark_as_url_error()
-            logging.info(f"ArticleSource {self.url} marked as URL error")
+                if changed:
+                    self.mark_as_completed()
+            except XMLException as e:
+                self.mark_as_xml_error()
+                raise
+            except RequestXMLException as e:
+                self.mark_as_url_error()
+                raise
+            except Exception as e:
+                self.mark_as_error()
+                raise
         except Exception as e:
-            logging.exception(e)
             exc_type, exc_value, exc_traceback = sys.exc_info()
-            detail.append(str({"error_type": str(type(e)), "error_message": str(e)}))
-            self.detail = detail
-            self.mark_as_error()
+            self.detail = self.detail or {}
+            self.detail.update({
+                "error_type": str(type(e)),
+                "error_msg": str(e),
+                "traceback": traceback.format_exc()
+            })
+            changed = True
+        return changed
 
-    def request_pid(self, user, detail, force_update, auto_solve_pid_conflict):
-        try:
-            detail.append("create pid_provider_xml")
+    def request_pid(self, user, force_update, auto_solve_pid_conflict):
+        # Instancia o provedor de PIDs
+        pp = PidProvider()
 
-            # Instancia o provedor de PIDs
-            pp = PidProvider()
+        # Solicita PID para o arquivo XML/ZIP
+        responses = pp.provide_pid_for_xml_zip(
+            self.file.path,
+            user,
+            filename=self.sps_pkg_name,
+            # PidProviderXML.origin_date guarda somente a data (YYYY-MM-DD)
+            origin_date=self.source_date and self.source_date[:10],
+            force_update=force_update,
+            is_published=True,
+            auto_solve_pid_conflict=auto_solve_pid_conflict,
+            collection_acron=self.collection and self.collection.acron3,
+        )
 
-            # Solicita PID para o arquivo XML/ZIP
-            logging.info(f"Requesting PID for {self.file.path}")
-            responses = pp.provide_pid_for_xml_zip(
-                self.file.path,
-                user,
-                filename=self.sps_pkg_name,
-                origin_date=self.source_date,
-                force_update=force_update,
-                is_published=True,
-                auto_solve_pid_conflict=auto_solve_pid_conflict,
-            )
-
-            # Obtém a primeira resposta (assumindo apenas uma)
-            response = list(responses)[0]
-            v3 = response.get("v3")
-            if v3:
-                # Associa o PidProviderXML ao ArticleSource
-                self.pid_provider_xml = PidProviderXML.get_by_pid_v3(v3)
-                if not self.pid_provider_xml:
-                    raise UnableToRegisterPIDError("Failed to obtain or create PID v3")
-                detail.append("set pid_provider_xml")
-            else:
-                # Registra erro se não conseguiu obter v3
-                detail.append(str(response))
-        except Exception as e:
-            logging.exception(e)
-            exc_type, exc_value, exc_traceback = sys.exc_info()
-            unexpected_event = UnexpectedEvent.create(
-                exception=e,
-                exc_traceback=exc_traceback,
-                detail=dict(
-                    function="article.models.ArticleSource.request_pid",
-                    article_source_id=self.id,
-                    url=self.url,
-                ),
-            )
-            detail.append(str(unexpected_event.data))
-            raise UnableToRegisterPIDError(str(e))
+        # Obtém a primeira resposta (assumindo apenas uma)
+        response = list(responses)[0]
+        v3 = response.get("v3")
+        if v3:
+            # Associa o PidProviderXML ao ArticleSource
+            self.pid_provider_xml = PidProviderXML.get_by_pid_v3(v3)
+            if not self.pid_provider_xml:
+                raise UnableToRegisterPIDError(f"Unable to get by pid v3: {v3}")
+        else:
+            raise UnableToRegisterPIDError(response)
 
 
 class ArticleAvailability(CommonControlField):
@@ -2179,8 +2336,8 @@ class ArticleAvailability(CommonControlField):
         # url já tem unique=True (cria índice automaticamente)
 
     @classmethod
-    def get(cls, article, url):
-        return cls.objects.get(article=article, url=url)
+    def get(cls, url):
+        return cls.objects.get(url=url)
 
     @classmethod
     def create(
@@ -2192,6 +2349,7 @@ class ArticleAvailability(CommonControlField):
         fmt,
         lang,
         timeout=None,
+        published_by_source=False,
     ):
         try:
             obj = cls(
@@ -2202,11 +2360,14 @@ class ArticleAvailability(CommonControlField):
                 lang=lang,
                 creator=user,
             )
-            obj.check_availability(timeout)
+            if published_by_source:
+                obj.mark_as_published_by_source()
+            else:
+                obj.check_availability(timeout)
             obj.save()
             return obj
         except IntegrityError:
-            return cls.get(article, url)
+            return cls.get(url)
 
     @classmethod
     def create_or_update(
@@ -2218,15 +2379,16 @@ class ArticleAvailability(CommonControlField):
         fmt,
         lang,
         timeout=None,
+        published_by_source=False,
     ):
         try:
             if lang:
                 lang = Language.objects.filter(code2=lang).first()
-            obj = cls.get(article=article, url=url)
+            obj = cls.get(url=url)
             obj.fmt = fmt
             obj.lang = lang
             obj.collection = collection
-            obj.update(user, timeout)
+            obj.update(user, timeout, published_by_source=published_by_source)
             return obj
         except cls.DoesNotExist:
             return cls.create(
@@ -2237,7 +2399,20 @@ class ArticleAvailability(CommonControlField):
                 fmt=fmt,
                 lang=lang,
                 timeout=timeout,
+                published_by_source=published_by_source,
             )
+
+    def mark_as_published_by_source(self):
+        """
+        A coleta em andamento (OPAC) comprova que o documento está publicado
+        nesta coleção: registra como disponível sem consultar a URL
+        (substitui check_availability).
+        """
+        if not self.available or self.error:
+            self.available = True
+            self.error = None
+            self.updated = timezone.now()
+        return self.available
 
     def check_availability(self, timeout=None):
         if not self.collection.is_active:
@@ -2263,8 +2438,11 @@ class ArticleAvailability(CommonControlField):
             self.updated = timezone.now()
         return available
 
-    def update(self, user, timeout=None):
-        self.check_availability(timeout)
+    def update(self, user, timeout=None, published_by_source=False):
+        if published_by_source:
+            self.mark_as_published_by_source()
+        else:
+            self.check_availability(timeout)
         self.updated_by = user
         self.save()
 
@@ -2316,11 +2494,11 @@ class ArticleAvailability(CommonControlField):
 
 
 def check_url(url, timeout=None):
-    try:
-        fetch_data(url, timeout=timeout or 30)
-        return True
-    except Exception as e:
-        raise
+    return check_url_availability(
+        url,
+        timeout=timeout or 30,
+        attempts=getattr(settings, "ARTICLE_AVAILABILITY_CHECK_ATTEMPTS", 2),
+    )
 
 
 class ArticleAffiliation(AffiliationMixin, CommonControlField):
@@ -2922,6 +3100,17 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
             parts.append(str(self.affiliation))
         return " - ".join(parts)
     
+    @property
+    def data(self):
+        return dict(
+            article=self.article,
+            declared_name=self.declared_name,
+            orcid=self.orcid,
+            given_names=self.given_names,
+            last_name=self.last_name,
+            suffix=self.suffix
+        )
+    
     def get_formatted_fullname(self, use_comma_separator=True, suffix_position="end"):
         """
         Get formatted full name from name components.
@@ -2976,7 +3165,7 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
     
     @classmethod
     def get(cls, article, declared_name=None, orcid=None, given_names=None, 
-            last_name=None, suffix=None):
+            last_name=None, suffix=None, affiliation=None):
         """
         Get a contrib person by article and identifying parameters.
         
@@ -2987,6 +3176,9 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
             given_names: Given names (optional)
             last_name: Last name (optional)
             suffix: Name suffix (optional)
+            affiliation: ArticleAffiliation instance (optional). When given,
+                it is part of the lookup, since the same person has one
+                record per affiliation.
             
         Returns:
             ContribPerson instance
@@ -2998,24 +3190,20 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
         if not article:
             raise ValueError("ContribPerson.get requires article parameter")
         
+        params = dict(
+            article=article,
+            declared_name=declared_name,
+            orcid=orcid,
+            given_names=given_names,
+            last_name=last_name,
+            suffix=suffix,
+        )
+        if affiliation is not None:
+            params["affiliation"] = affiliation
         try:
-            return cls.objects.get(
-                article=article,
-                declared_name=declared_name,
-                orcid=orcid,
-                given_names=given_names,
-                last_name=last_name,
-                suffix=suffix
-            )
+            return cls.objects.get(**params)
         except cls.MultipleObjectsReturned:
-            return cls.objects.filter(
-                article=article,
-                declared_name=declared_name,
-                orcid=orcid,
-                given_names=given_names,
-                last_name=last_name,
-                suffix=suffix
-            ).first()
+            return cls.objects.filter(**params).first()
     
     @classmethod
     def create(cls, user, article, declared_name=None, given_names=None, 
@@ -3063,12 +3251,15 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
         
         if user:
             obj.creator = user
-        
+
         try:
             obj.save()
             return obj
         except IntegrityError:
-            return cls.get(article, declared_name, orcid, given_names, last_name, suffix)
+            return cls.get(
+                article, declared_name, orcid, given_names, last_name, suffix,
+                affiliation=affiliation,
+            )
     
     @classmethod
     def create_or_update(cls, user, article, declared_name=None, given_names=None,
@@ -3078,7 +3269,7 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
         Create a new contrib person or update an existing one.
         
         Lookup strategy: Uses article + declared_name + orcid + given_names + 
-        last_name + suffix (when provided) to find existing record. If a record 
+        last_name + suffix + affiliation (when provided) to find existing record. If a record 
         exists with these identifiers, it will be updated. Otherwise, a new one 
         is created.
         
@@ -3103,7 +3294,10 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
             raise ValueError("ContribPerson.create_or_update requires article parameter")
         
         try:
-            obj = cls.get(article, declared_name, orcid, given_names, last_name, suffix)
+            obj = cls.get(
+                article, declared_name, orcid, given_names, last_name, suffix,
+                affiliation=affiliation,
+            )
             
             # Update fields (including those used in lookup for consistency)
             if declared_name is not None:
@@ -3245,11 +3439,9 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
                 user=user,
                 article=self.article
             )
-            # Save to persist the relationship before using it
-            self.save()
         
         # Add normalized affiliation to the ArticleAffiliation
-        self.affiliation.add_normalized_affiliation(
+        self.affiliation.set_normalized(
             user=user,
             organization=organization,
             location=location,
@@ -3257,10 +3449,97 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
             level_2=level_2,
             level_3=level_3
         )
-        
         self.updated_by = user
         self.save()
         return self
+
+
+class Credit(models.Model):
+    """CRediT role of a ContribPerson."""
+
+    class Role(models.TextChoices):
+        CONCEPTUALIZATION = (
+            "https://credit.niso.org/contributor-roles/conceptualization/",
+            _("Conceptualization"),
+        )
+        DATA_CURATION = (
+            "https://credit.niso.org/contributor-roles/data-curation/",
+            _("Data curation"),
+        )
+        FORMAL_ANALYSIS = (
+            "https://credit.niso.org/contributor-roles/formal-analysis/",
+            _("Formal analysis"),
+        )
+        FUNDING_ACQUISITION = (
+            "https://credit.niso.org/contributor-roles/funding-acquisition/",
+            _("Funding acquisition"),
+        )
+        INVESTIGATION = (
+            "https://credit.niso.org/contributor-roles/investigation/",
+            _("Investigation"),
+        )
+        METHODOLOGY = (
+            "https://credit.niso.org/contributor-roles/methodology/",
+            _("Methodology"),
+        )
+        PROJECT_ADMINISTRATION = (
+            "https://credit.niso.org/contributor-roles/project-administration/",
+            _("Project administration"),
+        )
+        RESOURCES = (
+            "https://credit.niso.org/contributor-roles/resources/",
+            _("Resources"),
+        )
+        SOFTWARE = (
+            "https://credit.niso.org/contributor-roles/software/",
+            _("Software"),
+        )
+        SUPERVISION = (
+            "https://credit.niso.org/contributor-roles/supervision/",
+            _("Supervision"),
+        )
+        VALIDATION = (
+            "https://credit.niso.org/contributor-roles/validation/",
+            _("Validation"),
+        )
+        VISUALIZATION = (
+            "https://credit.niso.org/contributor-roles/visualization/",
+            _("Visualization"),
+        )
+        WRITING_ORIGINAL_DRAFT = (
+            "https://credit.niso.org/contributor-roles/writing-original-draft/",
+            _("Writing – original draft"),
+        )
+        WRITING_REVIEW_EDITING = (
+            "https://credit.niso.org/contributor-roles/writing-review-editing/",
+            _("Writing – review & editing"),
+        )
+
+    contrib_person = models.ForeignKey(
+        ContribPerson,
+        on_delete=models.CASCADE,
+        related_name="credits",
+        verbose_name=_("Contributor"),
+    )
+    role = models.CharField(
+        _("Role"),
+        max_length=80,
+        choices=Role.choices,
+    )
+
+    panels = [
+        AutocompletePanel("contrib_person"),
+        FieldPanel("role"),
+    ]
+
+    class Meta:
+        unique_together = [("contrib_person", "role")]
+        ordering = ["id"]
+        verbose_name = _("Credit")
+        verbose_name_plural = _("Credits")
+
+    def __str__(self):
+        return f"{self.contrib_person} - {self.get_role_display()}"
 
 
 class ArticleEvent(BaseEvent, CommonControlField, Orderable):
@@ -3326,7 +3605,6 @@ class ArticleEvent(BaseEvent, CommonControlField, Orderable):
             obj.save()
             return obj
         except Exception as e:
-            logging.exception(f"Error creating ArticleEvent: {e}")
             raise EventSaveError(f"Unable to create article event: {e}")
 
 

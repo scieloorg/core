@@ -1,3 +1,5 @@
+from urllib.parse import urlparse
+
 from django.conf import settings
 from django.db import models
 from django.db.models import Prefetch, Q
@@ -19,7 +21,6 @@ from wagtailcaptcha.models import WagtailCaptchaEmailForm
 
 from collection.models import Collection
 from core.home.utils.get_social_networks import get_social_networks
-from journal.choices import STUDY_AREA
 from journal.models import OwnerHistory, SciELOJournal
 
 SCIELO_STATUS_CHOICES = ["C", "D", "S"]
@@ -75,8 +76,27 @@ def default_journal_filter(search_term, starts_with_letter, active_or_discontinu
 
 def _default_context(context):
     context["social_networks"] = get_social_networks("scl")
-    context["old_scielo_url"] = settings.SCIELO_OLD_URL
+    context["old_scielo_link"] = get_old_scielo_link()
     context["page_about"] = get_page_about()
+
+
+def get_old_scielo_link():
+    """
+    Retorna o link para o site antigo como {"url": ..., "label": ...},
+    ou None se o link estiver desabilitado (SCIELO_OLD_URL_ENABLED=False).
+    SCIELO_OLD_URL deve começar com http:// ou https://; caso contrário,
+    usa o valor padrão. O label é a URL sem o protocolo.
+    """
+    if not getattr(settings, "SCIELO_OLD_URL_ENABLED", True):
+        return None
+
+    default_url = "http://old.scielo.org/"
+    url = (getattr(settings, "SCIELO_OLD_URL", None) or "").strip()
+    if urlparse(url).scheme not in ("http", "https"):
+        url = default_url
+
+    label = url.split("://", 1)[1].rstrip("/")
+    return {"url": url, "label": label}
 
 
 def get_page_about():
@@ -109,6 +129,7 @@ class HomePageSponsor(Orderable):
     Modelo para armazenar patrocinadores (logos) do footer da HomePage.
     Permite adicionar múltiplos patrocinadores com ordem personalizada.
     """
+
     page = ParentalKey(
         "HomePage",
         on_delete=models.CASCADE,
@@ -171,7 +192,11 @@ class HomePage(Page):
     ]
 
     content_panels = Page.content_panels + [
-        InlinePanel("sponsors", label=_("Footer Sponsors"), heading=_("Patrocinadores do Footer")),
+        InlinePanel(
+            "sponsors",
+            label=_("Footer Sponsors"),
+            heading=_("Patrocinadores do Footer"),
+        ),
     ]
 
     def get_context(self, request, *args, **kwargs):
@@ -299,6 +324,7 @@ class ListPageJournalByCategory(RoutablePageMixin, Page):
         context["journals"] = journals
         _default_context(context)
         context["categories"] = slugs_to_category_code
+        context["current_category_slug"] = None
         return context
 
     @re_path(r"^(?P<category>[\w-]+)/$", name="list_journal_by_category")
@@ -322,6 +348,7 @@ class ListPageJournalByCategory(RoutablePageMixin, Page):
         context["journals"] = journals
         activate(current_lang)
         context["current_category"] = gettext(category_code)
+        context["current_category_slug"] = category
         return render(request, "home/list_page_journal_by_category.html", context)
 
 
@@ -335,14 +362,14 @@ class BibliographicReferenceBlock(blocks.StructBlock):
     reference = blocks.RichTextBlock(
         required=True,
         label=_("Referência Bibliográfica"),
-        help_text=_("Digite a referência bibliográfica completa")
+        help_text=_("Digite a referência bibliográfica completa"),
     )
     icon = ImageBlock(
         required=False,
         label=_("Ícone"),
-        help_text=_("Selecione um ícone para exibir ao lado da referência")
+        help_text=_("Selecione um ícone para exibir ao lado da referência"),
     )
-    
+
     class Meta:
         icon = "doc-full"
         label = _("Referência Bibliográfica")
@@ -350,7 +377,7 @@ class BibliographicReferenceBlock(blocks.StructBlock):
 
 
 class AboutScieloOrgPage(Page):
-    subpage_types = ["home.AboutScieloOrgPage"]
+    subpage_types = ["home.AboutScieloOrgPage", "home.FreePage"]
 
     body = RichTextField(_("Body"), blank=True)
     external_link = models.URLField(
@@ -384,8 +411,15 @@ class AboutScieloOrgPage(Page):
         FieldPanel("updated"),
     ]
 
-    @staticmethod
-    def search_pages(request, context):
+    @classmethod
+    def get_searchable_page_models(cls):
+        """Tipos pesquisáveis: a própria página + subpage_types configurados."""
+        models = {cls}
+        models.update(cls.allowed_subpage_models())
+        return tuple(models)
+
+    @classmethod
+    def search_pages(cls, request, context):
         q = request.GET.get("q", "").strip()
         search_results = []
         if q:
@@ -394,8 +428,10 @@ class AboutScieloOrgPage(Page):
             except Locale.DoesNotExist:
                 locale = Locale.get_default()
             search_results = (
-                AboutScieloOrgPage.objects.live()
+                Page.objects.live()
+                .public()
                 .filter(locale=locale)
+                .type(*cls.get_searchable_page_models())
                 .filter(title__icontains=q)
             )
         context["q"] = q
@@ -445,7 +481,9 @@ class FormPage(WagtailCaptchaEmailForm):
                     return JsonResponse(
                         {
                             "alert": "error",
-                            "message": _("Erro ao tentar enviar o <strong>formulário!</strong> Verifique os campos obrigatórios. Errors: %s")
+                            "message": _(
+                                "Erro ao tentar enviar o <strong>formulário!</strong> Verifique os campos obrigatórios. Errors: %s"
+                            )
                             % form.errors,
                         }
                     )
@@ -484,3 +522,46 @@ class FormPage(WagtailCaptchaEmailForm):
             "Email",
         ),
     ]
+
+
+class FreePage(Page):
+    template = "home/about_scielo_org_page.html"
+
+    embed = models.TextField(
+        _("Embed"),
+        null=True,
+        blank=True,
+        help_text=_(
+            "Embed content for the page, such as an iframe or other embed code."
+        ),
+    )
+    use_only_embed = models.BooleanField(
+        default=False,
+        verbose_name=_("Set only embed"),
+        help_text=_(
+            "If checked, the page will only display the embed content without the body text."
+        ),
+    )
+
+    content_panels = Page.content_panels + [
+        FieldPanel("embed", classname="full"),
+        FieldPanel("use_only_embed", classname="full"),
+    ]
+
+    def get_context(self, request, *args, **kwargs):
+        context = super().get_context(request, *args, **kwargs)
+        _default_context(context)
+        AboutScieloOrgPage.search_pages(request, context)
+        return context
+
+    @classmethod
+    def can_create_at(cls, parent):
+        from core.utils.thread_context import get_current_user
+        if not super().can_create_at(parent):
+            return False
+        user = get_current_user()
+        if not user or not user.is_authenticated:
+            return False
+        if user.is_superuser:
+            return True
+        return user.groups.filter(name=settings.FREE_PAGE_TEAM).exists()

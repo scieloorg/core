@@ -1,37 +1,14 @@
 import sys
-import traceback
 
-# from django.utils.translation import gettext_lazy as _
-from packtools.sps.pid_provider.xml_sps_lib import XMLWithPre, get_xml_with_pre
+from django.db import transaction
+from packtools.sps.pid_provider.xml_sps_lib import XMLWithPre
 
 from core.utils.profiling_tools import (  # ajuste o import conforme sua estrutura
     profile_method,
 )
-from pid_provider.models import PidProviderXML, XMLURL
+from pid_provider.models import PidProviderXML
+from pid_provider.multi_collection import get_xml_collection_acron
 from tracker.models import UnexpectedEvent
-
-
-def _truncate_traceback(tb_str, max_length=255):
-    """
-    Truncate traceback string to fit in max_length.
-    If longer than max_length, keep start and end portions.
-    
-    Args:
-        tb_str: Traceback string (can be None)
-        max_length: Maximum length (default 255)
-        
-    Returns:
-        Truncated traceback string or None
-    """
-    if tb_str is None:
-        return None
-        
-    if len(tb_str) <= max_length:
-        return tb_str
-    
-    # Keep beginning and end with "..." in the middle
-    keep_chars = (max_length - 5) // 2  # Reserve 5 chars for " ... "
-    return tb_str[:keep_chars] + " ... " + tb_str[-keep_chars:]
 
 
 class BasePidProvider:
@@ -51,6 +28,7 @@ class BasePidProvider:
         registered_in_core=None,
         caller=None,
         auto_solve_pid_conflict=None,
+        collection_acron=None,
     ):
         """
         Fornece e valida PIDs para documento XML, retornando dados completos de registro.
@@ -77,6 +55,12 @@ class BasePidProvider:
             Identificador do sistema chamador
         auto_solve_pid_conflict : bool, optional
             Resolve conflitos de PID automaticamente
+        collection_acron : str, optional
+            Acrônimo da coleção de origem do XML, usado quando o XML não a
+            informa (custom-meta), como na coleta de artigos do OPAC
+            (task_load_record_from_xml_url); necessário para registrar o pid
+            v2 e a versão do XML por coleção (CollectionPidV2) quando o
+            periódico está em mais de uma coleção
 
         Returns
         -------
@@ -93,6 +77,23 @@ class BasePidProvider:
         """
         self.caller = caller
 
+        # identifica a coleção de origem do XML (custom-meta): a do XML
+        # prevalece; collection_acron só completa a ausente, como na coleta
+        # de artigos do OPAC (task_load_record_from_xml_url), cujo XML pode
+        # não informar a coleção. No Upload / migração, a coleção já vem no
+        # XML (ver ArticleProc). No Core, o XML pode chegar sem a coleção,
+        # por exemplo, enviado (API) por versão do Upload anterior à inserção
+        # da coleção no XML: a coleção é identificada pelo PID (contido no
+        # pid v2) e pelo acrônimo do periódico; mais de uma coleção
+        # identificada é ambíguo e levanta exceção (ver
+        # get_xml_collection_acron)
+        if not xml_with_pre.collection:
+            collection_acron = collection_acron or get_xml_collection_acron(
+                xml_with_pre
+            )
+            if collection_acron:
+                xml_with_pre.collection = collection_acron
+
         registered = PidProviderXML.register(
             xml_with_pre,
             name,
@@ -107,6 +108,11 @@ class BasePidProvider:
         registered["apply_xml_changes"] = self.caller == "core" and registered.get(
             "xml_changed"
         )
+        if self.caller == "core":
+            try:
+                registered.pop("ppx_id")
+            except KeyError:
+                pass
         registered["xml_with_pre"] = xml_with_pre
         return registered
 
@@ -122,6 +128,7 @@ class BasePidProvider:
         registered_in_core=None,
         caller=None,
         auto_solve_pid_conflict=True,
+        collection_acron=None,
     ):
         """
         Fornece / Valida PID para o XML em um arquivo compactado
@@ -143,6 +150,7 @@ class BasePidProvider:
                     registered_in_core=registered_in_core,
                     caller=caller,
                     auto_solve_pid_conflict=auto_solve_pid_conflict,
+                    collection_acron=collection_acron,
                 )
         except Exception as e:
             exc_type, exc_value, exc_traceback = sys.exc_info()
@@ -179,115 +187,111 @@ class BasePidProvider:
         registered_in_core=None,
         detail=None,
         auto_solve_pid_conflict=None,
+        document_item=None,
+        expected_pid_v3=None,
+        collection_acron=None,
     ):
         """
         Fornece / Valida PID de um XML disponível por um URI
         
-        This method handles three types of exceptions:
-        a) Failure to obtain XML - registers only URL, status, and PID in XMLURL
-        b) Successfully obtain XML but fail to create PidProviderXML record - 
-           registers everything + saves compressed XML content
-        c) Unexpected errors - logs in UnexpectedEvent
+        Obtém o XML, valida o PID v3 informado pela fonte e cria ou atualiza
+        PidProviderXML. Falhas são registradas em UnexpectedEvent.
 
         Returns
         -------
             dict
         """
-        # a) Try to obtain XML from URI
         try:
             xml_with_pre = list(XMLWithPre.create(uri=xml_uri))[0]
         except Exception as e:
-            return self._handle_xml_fetch_failure(e, xml_uri, name, user, origin_date, force_update, is_published)
-        
-        # b) Try to create PidProviderXML record
-        try:
-            response = self.provide_pid_for_xml_with_pre(
-                xml_with_pre,
+            return self._handle_uri_error(
+                e,
+                "xml_fetch_failed",
+                xml_uri,
                 name,
                 user,
-                origin_date=origin_date,
-                force_update=force_update,
-                is_published=is_published,
-                origin=xml_uri,
-                registered_in_core=registered_in_core,
-                auto_solve_pid_conflict=auto_solve_pid_conflict,
+                origin_date,
+                force_update,
+                is_published,
+                document_item,
+                expected_pid_v3,
             )
-            
-            # Handle response based on success or failure
-            if response.get("error_type") or response.get("error_message"):
-                self._handle_pid_provider_failure(response, xml_with_pre, xml_uri, name, user, origin_date, force_update, is_published)
-            else:
-                self._register_success(xml_with_pre, xml_uri, name, user, response)
-            
+
+        if expected_pid_v3 and xml_with_pre.v3 != expected_pid_v3:
+            return self._handle_uri_error(
+                ValueError(
+                    f"PID v3 mismatch: counter_dict={expected_pid_v3}, "
+                    f"xml={xml_with_pre.v3}"
+                ),
+                "pid_v3_mismatch",
+                xml_uri,
+                name,
+                user,
+                origin_date,
+                force_update,
+                is_published,
+                document_item,
+                expected_pid_v3,
+            )
+
+        try:
+            with transaction.atomic():
+                response = self.provide_pid_for_xml_with_pre(
+                    xml_with_pre,
+                    name,
+                    user,
+                    origin_date=origin_date,
+                    force_update=force_update,
+                    is_published=is_published,
+                    origin=xml_uri,
+                    registered_in_core=registered_in_core,
+                    auto_solve_pid_conflict=auto_solve_pid_conflict,
+                    collection_acron=collection_acron,
+                )
+
+                error_msg = response.get("error_msg") or response.get(
+                    "error_message"
+                )
+                if response.get("error_type") or error_msg:
+                    raise ValueError(error_msg or response.get("error_type"))
             return response
-            
         except Exception as e:
-            return self._handle_unexpected_error(e, xml_uri, name, user, origin_date, force_update, is_published)
+            return self._handle_uri_error(
+                e,
+                "pid_provider_xml_failed",
+                xml_uri,
+                name,
+                user,
+                origin_date,
+                force_update,
+                is_published,
+                document_item,
+                expected_pid_v3,
+            )
 
-    def _handle_xml_fetch_failure(self, exception, xml_uri, name, user, origin_date, force_update, is_published):
-        """Handle exception type a) - Failure to obtain XML"""
+    def _handle_uri_error(
+        self,
+        exception,
+        stage,
+        xml_uri,
+        name,
+        user,
+        origin_date,
+        force_update,
+        is_published,
+        document_item,
+        expected_pid_v3,
+    ):
         exc_type, exc_value, exc_traceback = sys.exc_info()
-        
-        # Get traceback and truncate if needed
-        tb_str = traceback.format_exc()
-        truncated_tb = _truncate_traceback(tb_str)
-        
-        # Store exception in XMLURL instead of UnexpectedEvent
-        XMLURL.create_or_update(
-            user=user,
-            url=xml_uri,
-            status="xml_fetch_failed",
-            pid=None,
-            exceptions=truncated_tb,
-        )
-        
-        return dict(
-            error_msg=str(exception),
-            error_type=str(exc_type),
-            exc_value=str(exc_value),
-            exc_traceback=str(exc_traceback),
-        )
 
-    def _handle_pid_provider_failure(self, response, xml_with_pre, xml_uri, name, user, origin_date, force_update, is_published):
-        """Handle exception type b) - XML obtained but PidProviderXML creation failed"""
-        # Format error information from response (not from an exception context)
-        error_msg = response.get("error_message", "Unknown error")
-        error_type = response.get("error_type", "Unknown")
-        error_info = f"{error_type}: {error_msg}"
-        truncated_error = _truncate_traceback(error_info)
-        
-        # Create or update XMLURL with exception info and save zipfile
-        xmlurl_obj = XMLURL.create_or_update(
-            user=user,
-            url=xml_uri,
-            status="pid_provider_xml_failed",
-            pid=response.get("id") or response.get("v3"),
-            exceptions=truncated_error,
-        )
-        # Use XMLWithPre.tostring() method
-        xmlurl_obj.save_file(xml_with_pre.tostring(), filename=name or 'content.xml')
-
-    def _register_success(self, xml_with_pre, xml_uri, name, user, response):
-        """Register successful XML processing in XMLURL"""
-        xmlurl_obj = XMLURL.create_or_update(
-            user=user,
-            url=xml_uri,
-            status="success",
-            pid=response.get("v3"),
-        )
-        # Use XMLWithPre.tostring() method
-        xmlurl_obj.save_file(xml_with_pre.tostring(), filename=name or 'content.xml')
-
-    def _handle_unexpected_error(self, exception, xml_uri, name, user, origin_date, force_update, is_published):
-        """Handle exception type c) - Unexpected error during processing"""
-        exc_type, exc_value, exc_traceback = sys.exc_info()
-        
         UnexpectedEvent.create(
             exception=exception,
             exc_traceback=exc_traceback,
+            item=expected_pid_v3,
+            action="PidProvider.provide_pid_for_xml_uri",
             detail={
                 "operation": "PidProvider.provide_pid_for_xml_uri",
-                "exception_type": "unexpected_error",
+                "stage": stage,
                 "input": dict(
                     xml_uri=xml_uri,
                     user=user.username,
@@ -295,16 +299,21 @@ class BasePidProvider:
                     origin_date=origin_date,
                     force_update=force_update,
                     is_published=is_published,
+                    document_item=document_item,
+                    expected_pid_v3=expected_pid_v3,
                 ),
             },
         )
-        
-        return dict(
+
+        response = dict(
             error_msg=str(exception),
-            error_type=str(exc_type),
-            exc_value=str(exc_value),
-            exc_traceback=str(exc_traceback),
+            error_type=str(type(exception)),
         )
+        if exc_value is not None:
+            response["exc_value"] = str(exc_value)
+        if exc_traceback is not None:
+            response["exc_traceback"] = str(exc_traceback)
+        return response
 
     @classmethod
     @profile_method
@@ -395,7 +404,7 @@ class BasePidProvider:
                     ),
                 },
             )
-            return {
+            yield {
                 "error_msg": f"Unable to check whether {zip_xml_file_path} is registered {e}",
                 "error_type": str(type(e)),
             }
