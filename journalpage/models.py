@@ -7,7 +7,7 @@ from wagtail.models import Page
 from core.models import Language
 from editorialboard.choices import ROLE
 from editorialboard.models import EditorialBoardHTML
-from journal.models import Journal, SciELOJournal
+from journal.models import AuthorInstructionsHTML, Journal, SciELOJournal
 from journalpage.utils.utils import (
     get_editorial_board_with_role,
     get_journal_by_acronyms,
@@ -89,6 +89,23 @@ class JournalPage(RoutablePageMixin, Page):
         ethics = journal.ethics.get_object_in_preferred_language(language=language)
         fee_charging = journal.fee_charging.get_object_in_preferred_language(language=language)
         sponsors = journal.sponsors
+        instructions = (
+            accepted_document_types,
+            authors_contributions,
+            digital_assets,
+            citations_and_references,
+            supp_docs_submission,
+            financing_statement,
+            acknowledgements,
+            additional_information,
+        )
+        instructions_html = (
+            None
+            if any(instructions)
+            else AuthorInstructionsHTML.get_extracted_html(
+                scielo_journal, request.LANGUAGE_CODE
+            )
+        )
 
         context = {
             "journal": journal,
@@ -114,6 +131,7 @@ class JournalPage(RoutablePageMixin, Page):
             "financing_statement": financing_statement,
             "acknowledgements": acknowledgements,
             "additional_information": additional_information,
+            "instructions_html": instructions_html,
             "digital_preservation": digital_preservation,
             "digital_preservation_clockss": digital_preservation.filter(acronym="CLOCKSS"),
             "ethics": ethics,
