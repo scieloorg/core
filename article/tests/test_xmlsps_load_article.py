@@ -836,6 +836,81 @@ class ReloadArticleFromXMLTest(XMLToArticleTestCase):
 class LoadArticleXMLVariationsTest(XMLToArticleTestCase):
     """Variações do XML e o efeito correspondente em Article."""
 
+    def test_orcid_as_url_is_saved_without_url(self):
+        for prefix in ("https://orcid.org/", "http://www.orcid.org/"):
+            with self.subTest(prefix=prefix):
+                xml = replace_once(
+                    XML, "0000-0002-1825-0097", f"{prefix}0000-0002-1825-0097"
+                )
+                article = self.load(xml)
+                self.assertNotIn("errors", article.errors or {})
+                self.assertEqual(
+                    {
+                        item.orcid
+                        for item in article.contrib_persons.filter(last_name="Silva")
+                    },
+                    {"0000-0002-1825-0097"},
+                )
+
+    def test_invalid_orcid_does_not_discard_the_author(self):
+        xml = replace_once(XML, "0000-0002-1825-0097", "https://orcid.org/invalido")
+        article = self.load(xml)
+        silva = article.contrib_persons.filter(last_name="Silva")
+        self.assertEqual([item.orcid for item in silva], [None, None])
+        self.assertEqual(
+            {item["function"] for item in article.errors["errors"]}, {"get_orcid"}
+        )
+        self.assertEqual(article.errors["failed_attributes"], ["contrib_persons"])
+
+    def test_affiliations_with_same_institution_do_not_overwrite_each_other(self):
+        # aff2 com a mesma instituição de aff1 e país em branco
+        xml = replace_once(
+            XML,
+            '<institution content-type="orgname">'
+            "Universidade Federal do Rio de Janeiro</institution>",
+            '<institution content-type="orgname">'
+            "Universidade de São Paulo</institution>",
+        )
+        head, sep, tail = xml.partition('<aff id="aff2">')
+        self.assertTrue(sep)
+        tail = tail.replace(
+            '<country country="BR">Brasil</country>', "<country> </country>", 1
+        )
+        pp_xml = self.create_pp_xml(head + sep + tail)
+        expected = [
+            ("Instituto de Biologia", None),
+            ("Faculdade de Medicina", "Brasil"),
+        ]
+        # a recarga não duplica nem troca os dados das afiliações
+        for i in range(2):
+            with self.subTest(load=i):
+                article = load_article(self.user, pp_xml=pp_xml)
+                got = ArticleAffiliation.objects.filter(
+                    article=article
+                ).values_list("raw_level_1", "raw_country_name")
+                self.assertCountEqual(got, expected)
+                self.assertEqual(
+                    article.contrib_persons.get(
+                        last_name="Souza"
+                    ).affiliation.raw_country_name,
+                    "Brasil",
+                )
+
+    def test_reload_updates_affiliation_changed_in_xml(self):
+        pp_xml = self.create_pp_xml(XML)
+        article = load_article(self.user, pp_xml=pp_xml)
+        affiliation = ArticleAffiliation.objects.get(
+            article=article, raw_institution_name="Universidade de São Paulo"
+        )
+        affiliation.raw_country_name = "País antigo"
+        affiliation.save()
+
+        load_article(self.user, pp_xml=pp_xml)
+
+        affiliation.refresh_from_db()
+        self.assertEqual(affiliation.raw_country_name, "Brasil")
+        self.assertEqual(ArticleAffiliation.objects.filter(article=article).count(), 2)
+
     def test_elocation_id_instead_of_pages(self):
         xml = replace_once(
             XML,
