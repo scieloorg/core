@@ -5,11 +5,10 @@ from wagtail.contrib.routable_page.models import RoutablePageMixin, re_path
 from wagtail.models import Page
 
 from core.models import Language
-from editorialboard.choices import ROLE
-from editorialboard.models import EditorialBoardHTML
-from journal.models import AuthorInstructionsHTML, Journal, SciELOJournal
+from editorialboard.display import editorial_board_section
+from journal.display import author_instructions_section
+from journal.models import Journal, SciELOJournal
 from journalpage.utils.utils import (
-    get_editorial_board_with_role,
     get_journal_by_acronyms,
     render_journal_page_with_latest_context,
     verify_journal_is_latest,
@@ -54,15 +53,6 @@ class JournalPage(RoutablePageMixin, Page):
         except SciELOJournal.DoesNotExist:
             return HttpResponseNotFound("Journal not found")
 
-        editorial_board = get_editorial_board_with_role(journal=journal)
-        edboard_html = (
-            None
-            if editorial_board
-            else EditorialBoardHTML.get_extracted_html(
-                scielo_journal, request.LANGUAGE_CODE
-            )
-        )
-
         mission = journal.mission.get_object_in_preferred_language(language=language)
         brief_history = journal.history.get_object_in_preferred_language(language=language)
         focus_and_scope = journal.focus.get_object_in_preferred_language(language=language)
@@ -77,35 +67,10 @@ class JournalPage(RoutablePageMixin, Page):
         policies = journal.policies.get_object_in_preferred_language(language=language)
         conflict_policy = journal.conflict_policy.get_object_in_preferred_language(language=language)
         gender_issues = journal.gender_issues.get_object_in_preferred_language(language=language)
-        accepted_document_types = journal.accepted_document_types.get_object_in_preferred_language(language=language)
-        authors_contributions = journal.authors_contributions.get_object_in_preferred_language(language=language)
-        digital_assets = journal.digital_assets.get_object_in_preferred_language(language=language)
-        citations_and_references = journal.citations_and_references.get_object_in_preferred_language(language=language)
-        supp_docs_submission = journal.supp_docs_submission.get_object_in_preferred_language(language=language)
-        financing_statement = journal.financing_statement.get_object_in_preferred_language(language=language)
-        acknowledgements = journal.acknowledgements.get_object_in_preferred_language(language=language)
-        additional_information = journal.additional_information.get_object_in_preferred_language(language=language)
         digital_preservation = journal.digital_pa.all()
         ethics = journal.ethics.get_object_in_preferred_language(language=language)
         fee_charging = journal.fee_charging.get_object_in_preferred_language(language=language)
         sponsors = journal.sponsors
-        instructions = (
-            accepted_document_types,
-            authors_contributions,
-            digital_assets,
-            citations_and_references,
-            supp_docs_submission,
-            financing_statement,
-            acknowledgements,
-            additional_information,
-        )
-        instructions_html = (
-            None
-            if any(instructions)
-            else AuthorInstructionsHTML.get_extracted_html(
-                scielo_journal, request.LANGUAGE_CODE
-            )
-        )
 
         context = {
             "journal": journal,
@@ -123,23 +88,15 @@ class JournalPage(RoutablePageMixin, Page):
             "policies": policies,
             "conflict_policy": conflict_policy,
             "gender_issues": gender_issues,
-            "accepted_document_types": accepted_document_types,
-            "authors_contributions": authors_contributions,
-            "digital_assets": digital_assets,
-            "citations_and_references": citations_and_references,
-            "supp_docs_submission": supp_docs_submission,
-            "financing_statement": financing_statement,
-            "acknowledgements": acknowledgements,
-            "additional_information": additional_information,
-            "instructions_html": instructions_html,
             "digital_preservation": digital_preservation,
             "digital_preservation_clockss": digital_preservation.filter(acronym="CLOCKSS"),
             "ethics": ethics,
             "fee_charging": fee_charging,
             "sponsors": sponsors,
-            "editorial_board": editorial_board,
-            "edboard_html": edboard_html,
-            "role_editorial_board": ROLE,
+            **editorial_board_section.get_context(scielo_journal, request.LANGUAGE_CODE),
+            **author_instructions_section.get_context(
+                scielo_journal, request.LANGUAGE_CODE
+            ),
             # Current e available language 
             "language": str(self.locale),
             "translations": context["available_translations"],
