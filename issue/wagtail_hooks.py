@@ -11,6 +11,7 @@ from wagtail.snippets.views.snippets import (
     SnippetViewSetGroup,
 )
 
+from collection.filters import CollectionFilterViewSetMixin
 from config.menu import get_menu_order
 from core.viewsets import (
     CommonControlFieldCreateView,
@@ -23,7 +24,7 @@ from issue.reports import IssuesWithoutLegacyKeysReportView
 from tracker.models import UnexpectedEvent
 
 
-class AMIssueAdminViewSet(LegacyRecordSnippetViewSet):
+class AMIssueAdminViewSet(CollectionFilterViewSetMixin, LegacyRecordSnippetViewSet):
 
     model = AMIssue
     inspect_view_enabled = True
@@ -106,7 +107,7 @@ class IssueEditView(CommonControlFieldEditView):
         return response
 
 
-class IssueAdminSnippetViewSet(SnippetViewSet):
+class IssueAdminSnippetViewSet(CollectionFilterViewSetMixin, SnippetViewSet):
     model = Issue
     inspect_view_enabled = True
     menu_label = _("Issues")
@@ -186,7 +187,7 @@ class IssueAdminSnippetViewSet(SnippetViewSet):
         return qs.none()
 
 
-class IssueExporterAdmin(CommonControlFieldViewSet):
+class IssueExporterAdmin(CollectionFilterViewSetMixin, CommonControlFieldViewSet):
     model = IssueExporter
     inspect_view_enabled = True
     menu_label = _("Issue Exports")
