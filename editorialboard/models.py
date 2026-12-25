@@ -1,5 +1,7 @@
 import logging
 import os
+from collections import defaultdict
+from datetime import date
 
 from django.db import IntegrityError, models
 from django.db.models import Q
@@ -19,6 +21,26 @@ from researcher.models import NewResearcher
 
 from . import choices
 from .forms import EditorialboardForm
+
+
+class EditorialBoardMemberQuerySet(models.QuerySet):
+    def complete(self):
+        """Membros que o site mostra: com pelo menos um papel padronizado."""
+        return self.filter(pk__in=self._members_with_role())
+
+    def incomplete(self):
+        return self.exclude(pk__in=self._members_with_role())
+
+    def with_roles(self):
+        return self.select_related("researcher").prefetch_related(
+            "role_editorial_board__role"
+        )
+
+    @staticmethod
+    def _members_with_role():
+        return RoleEditorialBoard.objects.filter(
+            role__std_role__in=dict(choices.ROLE)
+        ).values("editorial_board")
 
 
 class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
@@ -165,6 +187,8 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
 
     base_form_class = EditorialboardForm
 
+    objects = EditorialBoardMemberQuerySet.as_manager()
+
     def __str__(self):
         if self.researcher:
             return f"{self.researcher.fullname} {', '.join(self.role_names)}"
@@ -186,6 +210,27 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
             for role in self.role_editorial_board.all()
             if role.role_id is not None
         ]
+
+    @property
+    def fullname(self):
+        if self.researcher:
+            return self.researcher.fullname
+        return NewResearcher.join_names(
+            self.manual_given_names, self.manual_last_name, self.manual_suffix
+        )
+
+    @property
+    def current_role(self):
+        """Papel padronizado mais recente; o que não tem ano inicial é o atual."""
+        return max(
+            (
+                item
+                for item in self.role_editorial_board.all()
+                if item.role and item.role.std_role in dict(choices.ROLE)
+            ),
+            key=lambda item: item.initial_year or date.max,
+            default=None,
+        )
 
     @staticmethod
     def autocomplete_custom_queryset_filter(search_term):
@@ -293,21 +338,43 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
 
     @classmethod
     def get_editorial_board_with_role(cls, journal):
-        editorial_board_by_latest_role = {}
-        editorial_board_members = cls.objects.filter(journal=journal).prefetch_related(
-            "role_editorial_board",
-            "researcher__orcid",
-            "researcher__affiliation__location",
-        )
-        for member in editorial_board_members:
-            member_role = (
-                member.role_editorial_board.filter(role__std_role__isnull=False)
-                .order_by("-initial_year")
-                .first()
+        """Membros com papel padronizado, agrupados pelo papel atual."""
+        editorial_board_by_latest_role = defaultdict(list)
+        members = (
+            cls.objects.filter(journal=journal)
+            .with_roles()
+            .select_related(
+                "researcher__orcid",
+                "researcher__affiliation__location",
             )
+            .prefetch_related("researcher__researcher_ids")
+        )
+        for member in members:
+            role = member.current_role
+            if not role:
+                continue
             researcher = member.researcher
-            editorial_board_by_latest_role[member_role.role_name].append(
-                researcher.data
+            editorial_board_by_latest_role[role.role.std_role].append(
+                {
+                    "fullname": member.fullname,
+                    "researcher": researcher,
+                    "researcher_affiliation": researcher.affiliation
+                    if researcher
+                    else member.manual_institution_name,
+                    "researcher_orcid": researcher.orcid.orcid
+                    if researcher and researcher.orcid
+                    else None,
+                    "researcher_lattes": next(
+                        (
+                            item.identifier
+                            for item in researcher.researcher_ids.all()
+                            if item.source_name == "LATTES"
+                        ),
+                        None,
+                    )
+                    if researcher
+                    else None,
+                }
             )
         return editorial_board_by_latest_role
 
