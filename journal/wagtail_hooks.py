@@ -1,14 +1,17 @@
 import django_filters
 from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Prefetch
 from django.http import HttpResponseRedirect, JsonResponse
-from django.urls import path
+from django.urls import path, reverse
+from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from wagtail import hooks
 from wagtail.admin.filters import WagtailFilterSet
 from wagtail.admin.panels import FieldPanel
 from wagtail.admin import widgets as wagtailadmin_widgets
+from wagtail.admin.ui.tables import Column
+from wagtail.admin.widgets.button import HeaderButton
+from wagtail.permissions import policy_registry, register_permission_policy
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import (
     CreateView,
@@ -21,16 +24,25 @@ from wagtailautocomplete.edit_handlers import AutocompletePanel
 from collection.models import Collection
 from config.menu import get_menu_order
 from core.viewsets import (
+    ClassicWebsitePageHTMLViewSet,
     CommonControlFieldCreateView,
     CommonControlFieldEditView,
-    ClassicWebsitePageHTMLViewSet,
     CommonControlFieldViewSet,
     LegacyRecordSnippetViewSet,
+    UserScopedViewSetMixin,
 )
+from editorialboard.models import EditorialBoardMember
+from editorialboard.proxys import JournalProxyEditorialBoard
 from journalpage.models import JournalPage
 
 from . import models
 from .button_helper import IndexedAtHelper
+from .permissions import (
+    JournalPermissionPolicy,
+    SciELOJournalPermissionPolicy,
+    SuperuserPermissionPolicy,
+    filter_by_user_journals,
+)
 from .proxys import (
     JournalProxyAdminOnly,
     JournalProxyEditor,
@@ -38,6 +50,26 @@ from .proxys import (
     JournalProxyPanelPolicy,
 )
 from .views import import_file, validate
+
+for model in (
+    models.Journal,
+    JournalProxyEditor,
+    JournalProxyPanelInstructionsForAuthors,
+    JournalProxyPanelPolicy,
+    JournalProxyEditorialBoard,
+):
+    register_permission_policy(model, JournalPermissionPolicy(model), exact_class=True)
+register_permission_policy(
+    JournalProxyAdminOnly,
+    SuperuserPermissionPolicy(JournalProxyAdminOnly),
+    exact_class=True,
+)
+register_permission_policy(
+    models.SciELOJournal, SciELOJournalPermissionPolicy(models.SciELOJournal)
+)
+register_permission_policy(
+    models.CrossmarkPolicy, JournalPermissionPolicy(models.CrossmarkPolicy, "journal")
+)
 
 
 class OfficialJournalSnippetViewSet(CommonControlFieldViewSet):
@@ -116,12 +148,58 @@ class JournalFilterSet(WagtailFilterSet):
         ]
 
 
-class FilteredJournalQuerysetMixin:
-    """
-    Mixin que filtra o queryset de journals baseado nas permissões
-    e grupos do usuário (COLLECTION_TEAM ou JOURNAL_TEAM).
-    """
+class JournalEditorFilterSet(JournalFilterSet):
+    scielojournal__show_structured_editorial_board = django_filters.BooleanFilter(
+        label=_("Website shows the member records"),
+    )
+    scielojournal__show_structured_author_instructions = django_filters.BooleanFilter(
+        label=_("Website shows the instructions by topic"),
+    )
+    incomplete_editorial_board = django_filters.BooleanFilter(
+        method="filter_incomplete_editorial_board",
+        label=_("Has incomplete editorial board members"),
+    )
 
+    def filter_incomplete_editorial_board(self, queryset, name, value):
+        lookup = {
+            "pk__in": EditorialBoardMember.objects.incomplete().values("journal")
+        }
+        return queryset.filter(**lookup) if value else queryset.exclude(**lookup)
+
+
+class JournalFormsColumn(Column):
+    """Um botão para cada formulário do periódico que o usuário pode alterar."""
+
+    cell_template_name = "journal/admin/journal_forms_cell.html"
+
+    def get_cell_context_data(self, instance, parent_context):
+        context = super().get_cell_context_data(instance, parent_context)
+        context["forms"] = get_journal_forms(
+            parent_context["request"].user, instance.pk
+        )
+        return context
+
+
+class JournalFormEditView(CommonControlFieldEditView):
+    """Edição de um dos formulários do periódico, com atalho para os demais."""
+
+    @cached_property
+    def header_buttons(self):
+        return [
+            HeaderButton(form["label"], url=form["url"], icon_name="edit", priority=i)
+            for i, form in enumerate(
+                get_journal_forms(self.request.user, self.object.pk)
+            )
+            if form["model"] is not self.model
+        ]
+
+
+class JournalSnippetViewSet(UserScopedViewSetMixin, SnippetViewSet):
+    inspect_view_enabled = True
+    menu_icon = "folder"
+    add_to_settings_menu = False
+    exclude_from_explorer = False
+    list_per_page = 20
     list_display = (
         "title",
         "contact_location",
@@ -139,199 +217,104 @@ class FilteredJournalQuerysetMixin:
     )
 
     def get_queryset(self, request):
-        qs = (
-            models.Journal.objects
-            # ForeignKey relationships - use select_related for forward ForeignKey lookups
+        return (
+            super()
+            .get_queryset(request)
             .select_related(
-                "official",
-                "contact_location",
+                "contact_location__city",
+                "contact_location__state",
                 "contact_location__country",
-                "main_collection",
-                "standard",
-                "vocabulary",
-                "journal_use_license",
-                "use_license",
-                "logo",
                 "creator",
                 "updated_by",
             )
-            # Many-to-Many and reverse ForeignKey relationships - use prefetch_related
-            .prefetch_related(
-                # M2M fields
-                "indexed_at",
-                "additional_indexed_at",
-                "subject",
-                "subject_descriptor",
-                "wos_db",
-                "wos_area",
-                "text_language",
-                "abstract_language",
-                "format_check_list",
-                "digital_pa",
-                # Inline panels with nested selects for better performance
-                Prefetch(
-                    "owner_history",
-                    queryset=models.OwnerHistory.objects.select_related(
-                        "institution", "organization", "organization__location"
-                    ),
-                ),
-                Prefetch(
-                    "publisher_history",
-                    queryset=models.PublisherHistory.objects.select_related(
-                        "institution", "organization", "organization__location"
-                    ),
-                ),
-                Prefetch(
-                    "sponsor_history",
-                    queryset=models.SponsorHistory.objects.select_related(
-                        "institution", "organization", "organization__location"
-                    ),
-                ),
-                Prefetch(
-                    "copyright_holder_history",
-                    queryset=models.CopyrightHolderHistory.objects.select_related(
-                        "institution", "organization", "organization__location"
-                    ),
-                ),
-                # Other inline panels (reverse ForeignKeys via ParentalKey)
-                "other_titles",
-                "thematic_area",
-                "thematic_area__thematic_area",
-                "mission",
-                "history",
-                "focus",
-                "journal_email",
-                "related_journal_urls",
-                "title_in_database",
-                "social_networks",
-                "open_science_form_files",
-                "open_data",
-                "preprint",
-                "peer_review",
-                "open_science_compliance",
-                "ethics",
-                "ethics_committee",
-                "copyright",
-                "website_responsibility",
-                "author_responsibility",
-                "policies",
-                "digital_preservation",
-                "conflict_policy",
-                "software_adoption",
-                "gender_issues",
-                "fee_charging",
-                "editorial_policy",
-                "accepted_document_types",
-                "authors_contributions",
-                "preparing_manuscript",
-                "digital_assets",
-                "citations_and_references",
-                "supp_docs_submission",
-                "financing_statement",
-                "acknowledgements",
-                "additional_information",
-                "notes",
-                "scielojournal_set",
-                "scielojournal_set__collection",
-            )
         )
-        user = request.user
-        if not user.is_authenticated:
-            return qs.none()
-
-        if user.is_superuser:
-            return qs.all()
-
-        if user.has_collection_permission and user.collection_ids:
-            return qs.filter(
-                scielojournal__collection__in=user.collection_ids
-            ).distinct()
-        elif user.has_journal_permission and user.journal_ids:
-            return qs.filter(scielojournal__journal__id__in=user.journal_ids).distinct()
-        return qs.none()
 
 
-class JournalAdminSnippetViewSet(FilteredJournalQuerysetMixin, SnippetViewSet):
+class JournalAdminSnippetViewSet(JournalSnippetViewSet):
     model = models.Journal
-    inspect_view_enabled = True
-    menu_label = _("Journals (admin)")
+    menu_label = _("Full Record (admin)")
     add_view_class = CommonControlFieldCreateView
     edit_view_class = CommonControlFieldEditView
-    menu_icon = "folder"
-    menu_order = get_menu_order("journal")
-    add_to_settings_menu = False
-    exclude_from_explorer = False
-    list_per_page = 20
 
 
-class JournalAdminEditorSnippetViewSet(FilteredJournalQuerysetMixin, SnippetViewSet):
+class JournalAdminEditorSnippetViewSet(JournalSnippetViewSet):
+    """Entrada única dos formulários do periódico (JOURNAL_FORMS)."""
+
     model = JournalProxyEditor
-    inspect_view_enabled = True
     menu_label = _("Journals")
-    edit_view_class = CommonControlFieldEditView
-    menu_icon = "folder"
-    menu_order = get_menu_order("journal")
-    add_to_settings_menu = False
-    exclude_from_explorer = False
-    list_per_page = 20
+    edit_view_class = JournalFormEditView
+    filterset_class = JournalEditorFilterSet
+    list_display = (
+        "title",
+        JournalFormsColumn("forms", label=_("Forms")),
+        "updated",
+        "updated_by",
+    )
 
 
-class JournalAdminPolicySnippetViewSet(FilteredJournalQuerysetMixin, SnippetViewSet):
-    model = JournalProxyPanelPolicy
-    inspect_view_enabled = True
-    menu_label = _("Journal Policies")
-    edit_view_class = CommonControlFieldEditView
-    menu_icon = "folder"
-    menu_order = get_menu_order("journal")
-    add_to_settings_menu = False
-    exclude_from_explorer = False
-    list_per_page = 20
+class JournalFormSnippetViewSet(JournalSnippetViewSet):
+    """
+    Formulário aberto a partir da listagem de JournalAdminEditorSnippetViewSet:
+    não tem item de menu e volta para ela depois de salvar.
+    """
+
+    edit_view_class = JournalFormEditView
+    show_in_group_menu = False
+
+    def get_edit_view_kwargs(self, **kwargs):
+        return super().get_edit_view_kwargs(
+            index_url_name=JournalProxyEditor.snippet_viewset.get_url_name("list"),
+            **kwargs,
+        )
 
 
-class JournalAdminInstructionsForAuthorsSnippetViewSet(
-    FilteredJournalQuerysetMixin, SnippetViewSet
-):
+class JournalAdminInstructionsForAuthorsSnippetViewSet(JournalFormSnippetViewSet):
     model = JournalProxyPanelInstructionsForAuthors
-    inspect_view_enabled = True
-    menu_label = _("Journal Instructions for Authors")
-    edit_view_class = CommonControlFieldEditView
-    menu_icon = "folder"
-    menu_order = get_menu_order("journal")
-    add_to_settings_menu = False
-    exclude_from_explorer = False
-    list_per_page = 20
 
 
-class JournalAdminOnlySnippetViewSet(FilteredJournalQuerysetMixin, SnippetViewSet):
-    """
-    ViewSet for admin-only journal tabs (Legacy Compatibility and Notes).
-    Only accessible to superusers.
-    """
+class JournalAdminPolicySnippetViewSet(JournalFormSnippetViewSet):
+    model = JournalProxyPanelPolicy
+
+
+class JournalAdminEditorialBoardSnippetViewSet(JournalFormSnippetViewSet):
+    model = JournalProxyEditorialBoard
+
+
+class JournalAdminOnlySnippetViewSet(JournalFormSnippetViewSet):
+    """Dados de controle (legado e notas), somente para superusuários."""
+
     model = JournalProxyAdminOnly
-    inspect_view_enabled = True
-    menu_label = _("Journals (Admin Only)")
-    edit_view_class = CommonControlFieldEditView
-    menu_icon = "folder"
-    menu_order = get_menu_order("journal")
-    add_to_settings_menu = False
-    exclude_from_explorer = False
-    list_per_page = 20
 
-    def get_queryset(self, request):
-        # Only allow superusers to access this viewset
-        user = request.user
-        if not user.is_authenticated or not user.is_superuser:
-            return models.Journal.objects.none()
 
-        # For superusers, return all journals with optimizations
-        return super().get_queryset(request)
+# do que muda com mais frequência para o que muda menos
+JOURNAL_FORMS = (
+    (JournalProxyEditorialBoard, _("Editorial Board")),
+    (JournalProxyPanelInstructionsForAuthors, _("Instructions for Authors")),
+    (JournalProxyPanelPolicy, _("Policies")),
+    (JournalProxyEditor, _("Journal Profile")),
+    (JournalProxyAdminOnly, _("Control Data")),
+)
+
+
+def get_journal_forms(user, journal_pk):
+    return [
+        {
+            "model": model,
+            "label": label,
+            "url": reverse(
+                model.snippet_viewset.get_url_name("edit"), args=[journal_pk]
+            ),
+        }
+        for model, label in JOURNAL_FORMS
+        if policy_registry.get_by_type(model).user_has_permission(user, "change")
+    ]
 
 
 class SciELOJournalCreateView(CommonControlFieldCreateView):
     initial = {"status": "?"}
 
 
-class SciELOJournalAdminViewSet(CommonControlFieldViewSet):
+class SciELOJournalAdminViewSet(UserScopedViewSetMixin, CommonControlFieldViewSet):
 
     model = models.SciELOJournal
     inspect_view_enabled = True
@@ -363,21 +346,7 @@ class SciELOJournalAdminViewSet(CommonControlFieldViewSet):
     )
 
     def get_queryset(self, request):
-        user = request.user
-        if user.is_superuser:
-            return models.SciELOJournal.objects.select_related("journal", "collection")
-
-        if user.journal_ids:
-            return models.SciELOJournal.objects.filter(
-                journal__in=user.journal_ids
-            ).select_related("journal", "collection")
-
-        if user.collection_ids:
-            return models.SciELOJournal.objects.filter(
-                collection__in=user.collection_ids
-            ).select_related("journal", "collection")
-
-        return models.SciELOJournal.objects.none()
+        return super().get_queryset(request).select_related("journal", "collection")
 
     def get_urlpatterns(self):
         return super().get_urlpatterns() + [
@@ -463,18 +432,9 @@ class CrossmarkPolicyJournalFilterMixin:
 
     def get_form(self, form_class=None):
         form = super().get_form(form_class)
-        user = self.request.user
-        if not user.is_superuser:
-            if user.has_collection_permission and user.collection_ids:
-                form.fields["journal"].queryset = models.Journal.objects.filter(
-                    scielojournal__collection__in=user.collection_ids
-                ).distinct()
-            elif user.has_journal_permission and user.journal_ids:
-                form.fields["journal"].queryset = models.Journal.objects.filter(
-                    id__in=user.journal_ids
-                ).distinct()
-            else:
-                form.fields["journal"].queryset = models.Journal.objects.none()
+        form.fields["journal"].queryset = filter_by_user_journals(
+            models.Journal.objects.all(), self.request.user
+        )
         return form
 
 
@@ -490,7 +450,7 @@ class CrossmarkPolicyEditView(CrossmarkPolicyJournalFilterMixin, EditView):
         return HttpResponseRedirect(self.get_success_url())
 
 
-class CrossmarkPolicyAdmin(SnippetViewSet):
+class CrossmarkPolicyAdmin(UserScopedViewSetMixin, SnippetViewSet):
     model = models.CrossmarkPolicy
     menu_label = _("Crossmark Policies")
     add_view_class = CrossmarkPolicyCreateView
@@ -527,30 +487,16 @@ class CrossmarkPolicyAdmin(SnippetViewSet):
     )
 
     def get_queryset(self, request):
-        qs = models.CrossmarkPolicy.objects.select_related(
-            "journal",
-        )
-        user = request.user
-        if not user.is_authenticated:
-            return qs.none()
-
-        if user.is_superuser:
-            return qs.all()
-
-        if user.has_collection_permission and user.collection_ids:
-            return qs.filter(
-                journal__scielojournal__collection__in=user.collection_ids
-            ).distinct()
-        elif user.has_journal_permission and user.journal_ids:
-            return qs.filter(
-                journal__id__in=user.journal_ids
-            ).distinct()
-        return qs.none()
+        return super().get_queryset(request).select_related("journal")
 
 
 class AuthorInstructionsHTMLAdmin(ClassicWebsitePageHTMLViewSet):
     model = models.AuthorInstructionsHTML
     menu_label = _("Author Instructions HTML")
+    list_filter = (
+        *ClassicWebsitePageHTMLViewSet.list_filter,
+        "scielo_journal__show_structured_author_instructions",
+    )
 
 
 class JournalSnippetViewSetGroup(SnippetViewSetGroup):
@@ -558,19 +504,27 @@ class JournalSnippetViewSetGroup(SnippetViewSetGroup):
     menu_icon = "folder-open-inverse"
     menu_order = get_menu_order("journal")
     items = (
+        JournalAdminEditorSnippetViewSet,
+        SciELOJournalAdminViewSet,
         OfficialJournalSnippetViewSet,
         JournalAdminSnippetViewSet,
-        SciELOJournalAdminViewSet,
-        JournalAdminEditorSnippetViewSet,
-        JournalExporterSnippetViewSet,
-        JournalAdminPolicySnippetViewSet,
-        JournalAdminInstructionsForAuthorsSnippetViewSet,
-        JournalAdminOnlySnippetViewSet,
         JournalTableOfContentsViewSet,
         CrossmarkPolicyAdmin,
+        JournalExporterSnippetViewSet,
         AMJournalAdmin,
         AuthorInstructionsHTMLAdmin,
+        JournalAdminEditorialBoardSnippetViewSet,
+        JournalAdminInstructionsForAuthorsSnippetViewSet,
+        JournalAdminPolicySnippetViewSet,
+        JournalAdminOnlySnippetViewSet,
     )
+
+    def get_submenu_items(self):
+        return [
+            viewset.get_menu_item(order=order)
+            for order, viewset in enumerate(self.registerables, start=1)
+            if getattr(viewset, "show_in_group_menu", True)
+        ]
 
 
 register_snippet(JournalSnippetViewSetGroup)
@@ -724,34 +678,14 @@ def snippet_listing_buttons(snippet, user, next_url=None):
 
 
 @hooks.register("register_permissions")
-def register_ctf_permissions():
-    model = JournalProxyEditor
-    content_type = ContentType.objects.get_for_model(model, for_concrete_model=False)
-    return Permission.objects.filter(content_type=content_type)
-
-
-@hooks.register("register_permissions")
-def register_ctf_permissions_1():
-    model = JournalProxyPanelPolicy
-    content_type = ContentType.objects.get_for_model(model, for_concrete_model=False)
-    return Permission.objects.filter(content_type=content_type)
-
-
-@hooks.register("register_permissions")
-def register_ctf_permissions_2():
-    model = JournalProxyPanelInstructionsForAuthors
-    content_type = ContentType.objects.get_for_model(model, for_concrete_model=False)
-    return Permission.objects.filter(content_type=content_type)
-
-
-@hooks.register("register_permissions")
-def register_journal_admin_only_permissions():
-    model = JournalProxyAdminOnly
-    content_type = ContentType.objects.get_for_model(model, for_concrete_model=False)
-    return Permission.objects.filter(content_type=content_type)
-
-
-@hooks.register("register_permissions")
-def register_crossmark_policy_permissions():
-    content_type = ContentType.objects.get_for_model(models.CrossmarkPolicy)
-    return Permission.objects.filter(content_type=content_type)
+def register_journal_permissions():
+    content_types = ContentType.objects.get_for_models(
+        JournalProxyEditor,
+        JournalProxyPanelInstructionsForAuthors,
+        JournalProxyPanelPolicy,
+        JournalProxyEditorialBoard,
+        JournalProxyAdminOnly,
+        models.CrossmarkPolicy,
+        for_concrete_models=False,
+    )
+    return Permission.objects.filter(content_type__in=content_types.values())
