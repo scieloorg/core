@@ -2,6 +2,7 @@ from collections import Counter
 from datetime import datetime
 from itertools import product
 
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from packtools.sps.models.article_abstract import ArticleAbstract
@@ -46,6 +47,7 @@ from institution.models import Sponsor
 from issue.models import Issue, TableOfContents, AMIssue
 from issue.articlemeta.loader import load_issue_sections
 from journal.models import Journal
+from researcher.utils import clean_orcid
 
 # Researcher no longer used - replaced by ContribPerson
 # from researcher.models import Affiliation, Researcher
@@ -263,12 +265,23 @@ def load_article(user, pp_xml):
         )
         failed.start("contrib_persons")
         article.contrib_persons.all().delete()
+        affiliations = ArticleAffiliations(user=user, article=article)
         create_or_update_contrib_persons(
-            xmltree=xmltree, article=article, user=user, item=pid_v3, errors=errors
+            xmltree=xmltree,
+            article=article,
+            user=user,
+            item=pid_v3,
+            errors=errors,
+            affiliations=affiliations,
         )
         failed.start("contrib_collabs")
         create_or_update_contrib_collabs(
-            xmltree=xmltree, article=article, user=user, item=pid_v3, errors=errors
+            xmltree=xmltree,
+            article=article,
+            user=user,
+            item=pid_v3,
+            errors=errors,
+            affiliations=affiliations,
         )
         failed.start("fundings")
         article.fundings.set(
@@ -753,7 +766,82 @@ def create_credits(contrib_person, contrib_roles):
     return credits
 
 
-def create_or_update_contrib_persons(xmltree, article, user, item, errors):
+class ArticleAffiliations:
+    """
+    Afiliações do artigo durante uma carga do XML.
+
+    Afiliações com a mesma instituição e outros dados diferentes (divisão,
+    país, cidade...) são registros distintos. Na recarga, o registro com dados
+    idênticos é reaproveitado; se não houver, é atualizado um registro da mesma
+    instituição que nenhuma outra afiliação desta carga esteja usando.
+    """
+
+    FIELDS = {
+        "raw_institution_name": "orgname",
+        "raw_level_1": "orgdiv1",
+        "raw_level_2": "orgdiv2",
+        "raw_country_name": "country_name",
+        "raw_country_code": "country_code",
+        "raw_state_name": "state",
+        "raw_city_name": "city",
+    }
+
+    def __init__(self, user, article):
+        self.user = user
+        self.article = article
+        self._items = {}
+
+    def get_or_create(self, aff):
+        """`aff` é um item de contrib["affs"] do packtools."""
+        data = {
+            field: (aff.get(name) or "").strip() or None
+            for field, name in self.FIELDS.items()
+        }
+        key = tuple(data.values())
+        if key not in self._items:
+            self._items[key] = self._save(data)
+        return self._items[key]
+
+    def _save(self, data):
+        available = ArticleAffiliation.objects.filter(
+            article=self.article,
+            raw_institution_name=data["raw_institution_name"],
+        ).exclude(pk__in=[item.pk for item in self._items.values()])
+
+        if obj := available.filter(**data).order_by("pk").first():
+            return obj
+
+        obj = available.order_by("pk").first()
+        if not obj:
+            return ArticleAffiliation.create(
+                user=self.user, article=self.article, **data
+            )
+        for field, value in data.items():
+            setattr(obj, field, value)
+        obj.updated_by = self.user
+        obj.save()
+        return obj
+
+
+def get_orcid(contrib_ids, errors, item, author):
+    """
+    Retorna o ORCID sem o prefixo de URL (https://orcid.org/), como é gravado
+    em ContribPerson.orcid.
+
+    ORCID com formato inválido é registrado em `errors` e desconsiderado, para
+    que o autor seja gravado mesmo sem ele.
+    """
+    orcid = ((contrib_ids or {}).get("orcid") or "").strip()
+    try:
+        return clean_orcid(orcid)
+    except ValidationError as e:
+        add_error(errors, "get_orcid", e, item=item, author=author)
+        return None
+
+
+def create_or_update_contrib_persons(
+    xmltree, article, user, item, errors, affiliations=None
+):
     """
     Extrai e cria contribuidores (ContribPerson) a partir do XML.
 
@@ -766,12 +854,15 @@ def create_or_update_contrib_persons(xmltree, article, user, item, errors):
         user: Usuário criador
         item: Identificador do item (para log)
         errors: Lista para coletar erros
+        affiliations: ArticleAffiliations da carga, compartilhado com
+            create_or_update_contrib_collabs
 
     Returns:
         list: Lista de objetos ContribPerson criados
     """
 
     data = []
+    affiliations = affiliations or ArticleAffiliations(user=user, article=article)
     try:
         authors = XMLContribs(xmltree=xmltree).contribs
 
@@ -791,11 +882,7 @@ def create_or_update_contrib_persons(xmltree, article, user, item, errors):
                     suffix = None
                     given_names = None
 
-                contrib_ids = author.get("contrib_ids", None)
-                if contrib_ids is not None:
-                    orcid = contrib_ids.get("orcid")
-                else:
-                    orcid = None
+                orcid = get_orcid(author.get("contrib_ids"), errors, item, author)
 
                 affs = author.get("affs", [])
                 if not affs:
@@ -807,7 +894,9 @@ def create_or_update_contrib_persons(xmltree, article, user, item, errors):
                         last_name=surname,
                         suffix=suffix,
                         orcid=orcid,
-                        email=author.get("email"),
+                        email=extracts_normalized_email(
+                            raw_email=author.get("email")
+                        ),
                         affiliation=None,
                     )
                     create_credits(obj, author.get("contrib_role"))
@@ -821,18 +910,7 @@ def create_or_update_contrib_persons(xmltree, article, user, item, errors):
                         raw_email = author.get("email") or aff.get("email")
                         email = extracts_normalized_email(raw_email=raw_email)
 
-                        # Create ArticleAffiliation from XML affiliation data
-                        affiliation = ArticleAffiliation.create_or_update(
-                            user=user,
-                            article=article,
-                            raw_institution_name=aff.get("orgname"),
-                            raw_level_1=aff.get("orgdiv1"),
-                            raw_level_2=aff.get("orgdiv2"),
-                            raw_country_name=aff.get("country_name"),
-                            raw_country_code=aff.get("country_code"),
-                            raw_state_name=aff.get("state"),
-                            raw_city_name=aff.get("city"),
-                        )
+                        affiliation = affiliations.get_or_create(aff)
 
                         # Create ContribPerson with affiliation
                         obj = ContribPerson.create_or_update(
@@ -861,7 +939,9 @@ def create_or_update_contrib_persons(xmltree, article, user, item, errors):
     return data
 
 
-def create_or_update_contrib_collabs(xmltree, article, user, item, errors):
+def create_or_update_contrib_collabs(
+    xmltree, article, user, item, errors, affiliations=None
+):
     """
     Extrai e cria colaborações (ContribCollab) a partir do XML.
 
@@ -871,11 +951,14 @@ def create_or_update_contrib_collabs(xmltree, article, user, item, errors):
         user: Usuário criador
         item: Identificador do item (para log)
         errors: Lista para coletar erros
+        affiliations: ArticleAffiliations da carga, compartilhado com
+            create_or_update_contrib_persons
 
     Returns:
         list: Lista de objetos ContribCollab criados
     """
     data = []
+    affiliations = affiliations or ArticleAffiliations(user=user, article=article)
     try:
         authors = ArticleContribs(xmltree=xmltree).contribs
         for author in authors:
@@ -886,18 +969,7 @@ def create_or_update_contrib_collabs(xmltree, article, user, item, errors):
                     # Note: ContribCollab supports only one affiliation per instance,
                     # so we use the first affiliation when multiple are present in XML
                     if affs := author.get("affs"):
-                        aff = affs[0]  # Use first affiliation
-                        # Create ArticleAffiliation from XML affiliation data
-                        affiliation = ArticleAffiliation.create_or_update(
-                            user=user,
-                            article=article,
-                            raw_institution_name=aff.get("orgname"),
-                            raw_level_1=aff.get("orgdiv1"),
-                            raw_level_2=aff.get("orgdiv2"),
-                            raw_country_name=aff.get("country_name"),
-                            raw_state_name=aff.get("state"),
-                            raw_city_name=aff.get("city"),
-                        )
+                        affiliation = affiliations.get_or_create(affs[0])
 
                     # Create ContribCollab with affiliation
                     obj = ContribCollab.create_or_update(
