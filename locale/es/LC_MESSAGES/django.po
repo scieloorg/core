@@ -2881,10 +2881,8 @@ msgstr ""
 msgid "Crossmark Policy"
 msgstr "Política Editorial"
 
-#, fuzzy
-#| msgid "Journal Policy"
 msgid "Crossmark Policies"
-msgstr "Política Editorial"
+msgstr "Políticas de Crossmark"
 
 #, fuzzy
 #| msgid ""
@@ -3237,7 +3235,7 @@ msgid "AM Journal"
 msgstr "Revista AM"
 
 msgid "Journal Table of Contents"
-msgstr ""
+msgstr "Secciones de la tabla de contenido"
 
 #| msgid "Additional Index At"
 msgid "Additional Indexed At"
@@ -6140,3 +6138,107 @@ msgstr "Limpiar"
 #, python-format
 msgid "Issue saved, but it could not be associated with its collections: %s"
 msgstr "Fascículo guardado, pero no fue posible asociarlo a sus colecciones: %s"
+
+msgid "Full Record (admin)"
+msgstr "Registro completo (admin)"
+
+msgid "Journal Profile"
+msgstr "Perfil de la revista"
+
+msgid "Policies and Instructions for Authors"
+msgstr "Políticas e instrucciones para los autores"
+
+msgid "Control Data"
+msgstr "Datos de control"
+
+msgid "Forms"
+msgstr "Formularios"
+
+msgid "Website shows the member records"
+msgstr "El sitio muestra el registro de miembros"
+
+msgid "Has incomplete editorial board members"
+msgstr "Tiene miembros del cuerpo editorial incompletos"
+
+msgid "Show the member records on the website"
+msgstr "Mostrar el registro de miembros en el sitio"
+
+msgid "If unchecked, the website shows the page collected from the classic website"
+msgstr "Si no está marcado, el sitio muestra la página recolectada del sitio clásico"
+
+msgid "Display on the website"
+msgstr "Visualización en el sitio"
+
+msgid "Member records"
+msgstr "Registro de miembros"
+
+msgid "Classic website page"
+msgstr "Página del sitio clásico"
+
+#, python-format
+msgid "Members: %(total)s. Without a role, not shown on the website: %(incomplete)s."
+msgstr "Miembros: %(total)s. Sin función, no aparecen en el sitio: %(incomplete)s."
+
+msgid "Complete the member records"
+msgstr "Completar el registro de miembros"
+
+msgid "This journal is not registered in any of your collections."
+msgstr "Esta revista no está registrada en ninguna de sus colecciones."
+
+msgid "Without a role: not shown on the website"
+msgstr "Sin función: no aparece en el sitio"
+
+msgid "No members registered."
+msgstr "Ningún miembro registrado."
+
+msgid "Add member"
+msgstr "Agregar miembro"
+
+msgid "Collected on"
+msgstr "Recolectada el"
+
+msgid "No page was collected from the classic website."
+msgstr "No se recolectó ninguna página del sitio clásico."
+
+msgid "You cannot edit this journal."
+msgstr "No puede editar esta revista."
+
+msgid "Register at least one member with a role before showing the member records."
+msgstr "Registre al menos un miembro con función antes de mostrar el registro de miembros."
+
+msgid "Policies"
+msgstr "Políticas"
+
+msgid "Instructions by topic"
+msgstr "Instrucciones por temas"
+
+msgid "Website shows the instructions by topic"
+msgstr "El sitio muestra las instrucciones por temas"
+
+msgid "Show the instructions by topic on the website"
+msgstr "Mostrar las instrucciones por temas en el sitio"
+
+msgid "Complete the instructions by topic"
+msgstr "Completar las instrucciones por temas"
+
+msgid "Fill in at least one topic, with its language, before showing the instructions by topic."
+msgstr "Complete al menos un tema, con su idioma, antes de mostrar las instrucciones por temas."
+
+#, python-format
+msgid "Topics filled in: %(filled)s. Texts without a language, not shown on the website: %(incomplete)s."
+msgstr "Temas completados: %(filled)s. Textos sin idioma, que no aparecen en el sitio: %(incomplete)s."
+
+msgid "Author Instructions HTML"
+msgstr "HTML de las instrucciones para los autores"
+
+msgid "On the website:"
+msgstr "En el sitio:"
+
+msgid "There is no content to show."
+msgstr "No hay contenido para mostrar."
+
+msgid "The previews show what is already saved."
+msgstr "Las vistas previas muestran lo que ya está guardado."
+
+msgid "Read only. Use it as a reference to fill in the records."
+msgstr "Solo lectura. Úsela como referencia para completar el registro."

@@ -2,10 +2,13 @@ from django.utils.translation import gettext_lazy as _
 from wagtail.admin.panels import FieldPanel, InlinePanel, ObjectList, TabbedInterface
 from wagtailautocomplete.edit_handlers import AutocompletePanel
 
+from .display import AuthorInstructionsForm, ClassicWebsiteTab, DisplayTab, TopicsTab
 from .models import Journal
 
 
 class JournalProxyEditor(Journal):
+    """Perfil do periódico: dados que raramente mudam."""
+
     panels_titles = [
         # SOBRE O PERIÓDICO - 08 - Ficha Bibliográfica - F - Ano de criação do periódico / ISSN
         AutocompletePanel("official", read_only=True),
@@ -78,6 +81,24 @@ class JournalProxyEditor(Journal):
         # FieldPanel("main_collection"),
         # FieldPanel("standard"),
     ]
+
+    edit_handler = TabbedInterface(
+        [
+            ObjectList(panels_titles, heading=_("Title")),
+            ObjectList(panels_institutions, heading=_("Institutions")),
+            ObjectList(panels_website, heading=_("Website")),
+            ObjectList(panels_scope_and_about, heading=_("Focus and Scope")),
+        ]
+    )
+
+    class Meta:
+        proxy = True
+        verbose_name = _("Journal Profile")
+        verbose_name_plural = _("Journals")
+
+
+class JournalProxyPanelPolicy(Journal):
+    """Ciência aberta e política editorial: dados que mudam ocasionalmente."""
 
     panels_open_science = [
         # SOBRE O PERIÓDICO - 02 - journal declares it is open access
@@ -206,7 +227,24 @@ class JournalProxyEditor(Journal):
         #     label=_("Editorial Policy"),
         # ),
     ]
-    # panels_notes = [InlinePanel("notes", label=_("Notes"))]
+
+    edit_handler = TabbedInterface(
+        [
+            ObjectList(panels_open_science, heading=_("Open Science")),
+            ObjectList(panels_policy, heading=_("Editorial Policy")),
+        ]
+    )
+
+    class Meta:
+        proxy = True
+        verbose_name = _("Policies")
+        verbose_name_plural = _("Policies")
+
+
+class JournalProxyPanelInstructionsForAuthors(Journal):
+    """Instruções aos autores: o que o site mostra e o cadastro por tópicos."""
+
+    base_form_class = AuthorInstructionsForm
 
     panels_instructions_for_authors = [
         # INSTRUÇÕES AOS AUTORES - 01 - Tipos de documentos aceitos
@@ -269,188 +307,20 @@ class JournalProxyEditor(Journal):
         # AutocompletePanel("abstract_language"),
     ]
 
-    # CORPO EDITORIAL
-    panels_editorial_board = [
-        InlinePanel("editorial_board_member_journal", label=_("Editorial Board")),
-    ]
-
     edit_handler = TabbedInterface(
         [
-            ObjectList(panels_titles, heading=_("Title")),
-            ObjectList(panels_institutions, heading=_("Institutions")),
-            ObjectList(panels_website, heading=_("Website")),
-            ObjectList(panels_scope_and_about, heading=_("Focus and Scope")),
-            ObjectList(panels_open_science, heading=_("Open Science")),
-            ObjectList(panels_policy, heading=_("Editorial Policy")),
-            ObjectList(
-                panels_instructions_for_authors, heading=_("Instructions for Authors")
+            DisplayTab(heading=_("Display on the website")),
+            TopicsTab(
+                panels_instructions_for_authors, heading=_("Instructions by topic")
             ),
-            ObjectList(panels_editorial_board, heading=_("Editorial Board")),
+            ClassicWebsiteTab(heading=_("Classic website page")),
         ]
     )
 
     class Meta:
         proxy = True
-        verbose_name = _("Journal Editor")
-        verbose_name_plural = _("Journal Editors")
-
-
-class JournalProxyPanelPolicy(Journal):
-    panels_policy = [
-        InlinePanel(
-            "ethics",
-            label=_("Ethics"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "ethics_committee",
-            label=_("Ethics Committee"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "copyright",
-            label=_("Copyright"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "website_responsibility",
-            label=_("Intellectual Property / Terms of use / Website responsibility"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "author_responsibility",
-            label=_("Intellectual Property / Terms of use / Author responsibility"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "policies",
-            label=_("Retraction Policy | Ethics and Misconduct Policy"),
-            classname="collapsed",
-        ),
-        AutocompletePanel("digital_pa"),
-        InlinePanel(
-            "digital_preservation",
-            label=_("Digital Preservation"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "conflict_policy",
-            label=_("Conflict of interest policy"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "software_adoption",
-            label=_("Similarity Verification Software Adoption"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "gender_issues",
-            label=_("Gender Issues"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "fee_charging",
-            label=_("Fee Charging"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "editorial_policy",
-            label=_("Editorial Policy"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "artificial_intelligence",
-            label=_("Artificial Intelligence"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "crossmark_policy",
-            label=_("Update Policy (Crossmark)"),
-            classname="collapsed",
-        ),
-    ]
-    panels_editorial_board = [
-        InlinePanel("editorial_board_member_journal", label=_("Editorial Board")),
-    ]
-
-    edit_handler = TabbedInterface(
-        [
-            ObjectList(panels_policy, heading=_("Journal Policy")),
-        ]
-    )
-
-    class Meta:
-        proxy = True
-        verbose_name = _("Journal Policy")
-        verbose_name_plural = _("Journal Policy")
-
-
-class JournalProxyPanelInstructionsForAuthors(Journal):
-    panels_instructions_for_authors = [
-        InlinePanel(
-            "accepted_document_types",
-            label=_("Accepted Document Types"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "authors_contributions",
-            label=_("Authors Contributions"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "preparing_manuscript",
-            label=_("Preparing Manuscript"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "digital_assets",
-            label=_("Digital Assets"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "citations_and_references",
-            label=_("Citations and References"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "supp_docs_submission",
-            label=_("Supplementary Documents Required for Submission"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "financing_statement",
-            label=_("Financing Statement"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "acknowledgements",
-            label=_("Acknowledgements"),
-            classname="collapsed",
-        ),
-        InlinePanel(
-            "additional_information",
-            label=_("Additional Information"),
-            classname="collapsed",
-        ),
-        FieldPanel("author_name"),
-        FieldPanel("manuscript_length"),
-        FieldPanel("format_check_list"),
-        AutocompletePanel("text_language"),
-        AutocompletePanel("abstract_language"),
-    ]
-
-    edit_handler = TabbedInterface(
-        [
-            ObjectList(
-                panels_instructions_for_authors, heading=_("Instructions for Authors")
-            )
-        ]
-    )
-
-    class Meta:
-        proxy = True
-        verbose_name = _("Journal Instructions for Authors")
-        verbose_name_plural = _("Journal Instructions for Authors")
+        verbose_name = _("Instructions for Authors")
+        verbose_name_plural = _("Instructions for Authors")
 
 
 class JournalProxyAdminOnly(Journal):
@@ -490,5 +360,5 @@ class JournalProxyAdminOnly(Journal):
 
     class Meta:
         proxy = True
-        verbose_name = _("Journal (Admin Only)")
-        verbose_name_plural = _("Journals (Admin Only)")
+        verbose_name = _("Control Data")
+        verbose_name_plural = _("Control Data")

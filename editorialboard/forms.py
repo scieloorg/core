@@ -1,13 +1,14 @@
+import logging
+
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 from wagtail.admin.forms import WagtailAdminModelForm
 
+from journal.permissions import filter_by_user_journals
 from location.models import Location
 from organization.models import Organization
 from researcher.models import NewResearcher, ResearcherIds, ResearcherOrcid
 from researcher.utils import clean_orcid
-
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -15,6 +16,14 @@ logger = logging.getLogger(__name__)
 class EditorialboardForm(WagtailAdminModelForm):
     def clean(self):
         cleaned_data = super().clean()
+        journal = cleaned_data.get("journal")
+        if journal and self.for_user:
+            allowed = filter_by_user_journals(
+                type(journal).objects.filter(pk=journal.pk), self.for_user
+            )
+            if not allowed.exists():
+                self.add_error("journal", _("You cannot edit this journal."))
+
         researcher = cleaned_data.get("researcher")
         
         # If researcher is not selected, require manual fields
@@ -146,25 +155,11 @@ class EditorialboardForm(WagtailAdminModelForm):
         
         return researcher
     
-    def save_all(self, user):
-        inst = super().save(commit=False)
-
-        if self.instance.pk is not None:
-            inst.updated_by = user
-        else:
-            inst.creator = user
-
-        # Guard: Researcher already selected or no manual fields
-        if inst.researcher:
-            self.save()
-            return inst
-        
-        # Guard: Missing required manual fields
-        if not (inst.manual_given_names and inst.manual_last_name):
-            self.save()
-            return inst
-        
-        # Process manual input fields to create/update researcher
+    def set_researcher(self, user):
+        """Cria o pesquisador a partir dos campos manuais, se não foi selecionado."""
+        inst = self.instance
+        if inst.researcher or not (inst.manual_given_names and inst.manual_last_name):
+            return
         try:
             inst.researcher = self._create_researcher_from_manual_fields(inst, user)
         except Exception as e:
@@ -173,5 +168,14 @@ class EditorialboardForm(WagtailAdminModelForm):
                 _("Error creating researcher from manual fields: %(error)s") % {'error': str(e)}
             )
 
+    def save_all(self, user):
+        inst = super().save(commit=False)
+
+        if self.instance.pk is not None:
+            inst.updated_by = user
+        else:
+            inst.creator = user
+
+        self.set_researcher(user)
         self.save()
         return inst

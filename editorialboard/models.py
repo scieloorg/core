@@ -1,6 +1,7 @@
-import hashlib
 import logging
 import os
+from collections import defaultdict
+from datetime import date
 
 from django.db import IntegrityError, models
 from django.db.models import Q
@@ -14,12 +15,32 @@ from wagtailautocomplete.edit_handlers import AutocompletePanel
 from core.forms import CoreAdminModelForm
 from core.models import CommonControlField
 from core.utils.standardizer import remove_extra_spaces
-from journal.models import Journal
+from journal.models import ClassicWebsitePageHTML, Journal
 from location.models import Country
 from researcher.models import NewResearcher
 
 from . import choices
 from .forms import EditorialboardForm
+
+
+class EditorialBoardMemberQuerySet(models.QuerySet):
+    def complete(self):
+        """Membros que o site mostra: com pelo menos um papel padronizado."""
+        return self.filter(pk__in=self._members_with_role())
+
+    def incomplete(self):
+        return self.exclude(pk__in=self._members_with_role())
+
+    def with_roles(self):
+        return self.select_related("researcher").prefetch_related(
+            "role_editorial_board__role"
+        )
+
+    @staticmethod
+    def _members_with_role():
+        return RoleEditorialBoard.objects.filter(
+            role__std_role__in=dict(choices.ROLE)
+        ).values("editorial_board")
 
 
 class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
@@ -166,6 +187,8 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
 
     base_form_class = EditorialboardForm
 
+    objects = EditorialBoardMemberQuerySet.as_manager()
+
     def __str__(self):
         if self.researcher:
             return f"{self.researcher.fullname} {', '.join(self.role_names)}"
@@ -187,6 +210,27 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
             for role in self.role_editorial_board.all()
             if role.role_id is not None
         ]
+
+    @property
+    def fullname(self):
+        if self.researcher:
+            return self.researcher.fullname
+        return NewResearcher.join_names(
+            self.manual_given_names, self.manual_last_name, self.manual_suffix
+        )
+
+    @property
+    def current_role(self):
+        """Papel padronizado mais recente; o que não tem ano inicial é o atual."""
+        return max(
+            (
+                item
+                for item in self.role_editorial_board.all()
+                if item.role and item.role.std_role in dict(choices.ROLE)
+            ),
+            key=lambda item: item.initial_year or date.max,
+            default=None,
+        )
 
     @staticmethod
     def autocomplete_custom_queryset_filter(search_term):
@@ -294,21 +338,43 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
 
     @classmethod
     def get_editorial_board_with_role(cls, journal):
-        editorial_board_by_latest_role = {}
-        editorial_board_members = cls.objects.filter(journal=journal).prefetch_related(
-            "role_editorial_board",
-            "researcher__orcid",
-            "researcher__affiliation__location",
-        )
-        for member in editorial_board_members:
-            member_role = (
-                member.role_editorial_board.filter(role__std_role__isnull=False)
-                .order_by("-initial_year")
-                .first()
+        """Membros com papel padronizado, agrupados pelo papel atual."""
+        editorial_board_by_latest_role = defaultdict(list)
+        members = (
+            cls.objects.filter(journal=journal)
+            .with_roles()
+            .select_related(
+                "researcher__orcid",
+                "researcher__affiliation__location",
             )
+            .prefetch_related("researcher__researcher_ids")
+        )
+        for member in members:
+            role = member.current_role
+            if not role:
+                continue
             researcher = member.researcher
-            editorial_board_by_latest_role[member_role.role_name].append(
-                researcher.data
+            editorial_board_by_latest_role[role.role.std_role].append(
+                {
+                    "fullname": member.fullname,
+                    "researcher": researcher,
+                    "researcher_affiliation": researcher.affiliation
+                    if researcher
+                    else member.manual_institution_name,
+                    "researcher_orcid": researcher.orcid.orcid
+                    if researcher and researcher.orcid
+                    else None,
+                    "researcher_lattes": next(
+                        (
+                            item.identifier
+                            for item in researcher.researcher_ids.all()
+                            if item.source_name == "LATTES"
+                        ),
+                        None,
+                    )
+                    if researcher
+                    else None,
+                }
             )
         return editorial_board_by_latest_role
 
@@ -389,52 +455,9 @@ class RoleEditorialBoard(CommonControlField, Orderable):
             return cls.create(editorial_board_member, role, initial_year, final_year)
 
 
-class EditorialBoardHTML(models.Model):
-    scielo_journal = models.ForeignKey(
-        "journal.SciELOJournal",
-        on_delete=models.CASCADE,
-        related_name="editorial_board_html",
-        verbose_name=_("SciELO Journal"),
-    )
-    language = models.CharField(
-        _("Language"),
-        max_length=5,
-        choices=choices.EDBOARD_LANGUAGES_HTML_CLASSIC_WEBSITE,
-        null=True,
-        blank=True,
-    )
-    source_url = models.URLField(_("Source URL"), max_length=500, null=True, blank=True)
-    raw_html = models.TextField(_("Raw HTML"), null=True, blank=True)
-    edboard_html = models.TextField(
-        _("Editorial board HTML"), null=True, blank=True
-    )
-    content_hash = models.CharField(
-        _("Content hash"), max_length=64, null=True, blank=True
-    )
-    status = models.CharField(
-        _("Status"),
-        max_length=20,
-        choices=choices.EDBOARD_FETCH_STATUS,
-        null=True,
-        blank=True,
-    )
-    http_status = models.PositiveSmallIntegerField(
-        _("HTTP status"), null=True, blank=True
-    )
-    detail = models.JSONField(_("Detail"), null=True, blank=True)
-    fetched_at = models.DateTimeField(_("Fetched at"), auto_now=True, null=True)
-
-    panels = [
-        FieldPanel("scielo_journal", read_only=True),
-        FieldPanel("language", read_only=True),
-        FieldPanel("source_url", read_only=True),
-        FieldPanel("status", read_only=True),
-        FieldPanel("http_status", read_only=True),
-        FieldPanel("fetched_at", read_only=True),
-        FieldPanel("detail", read_only=True),
-        FieldPanel("edboard_html", read_only=True),
-        FieldPanel("raw_html", read_only=True),
-    ]
+class EditorialBoardHTML(ClassicWebsitePageHTML):
+    page_name = "edboard"
+    anchor = "editors"
 
     class Meta:
         verbose_name = _("Editorial board HTML")
@@ -449,63 +472,6 @@ class EditorialBoardHTML(models.Model):
             models.Index(fields=["status"]),
             models.Index(fields=["language"]),
         ]
-
-    def __str__(self):
-        return f"{self.scielo_journal} ({self.language or '-'}) {self.status or ''}".strip()
-
-    @classmethod
-    def record(cls, scielo_journal, language, source_url, http_status=None, raw_html=None, edboard_html=None):
-        """
-        Grava uma coleta. O HTML anterior permanece quando esta tentativa falha.
-        """
-        defaults = {
-            "source_url": source_url,
-            "http_status": http_status,
-            "detail": None,
-        }
-        if raw_html:
-            defaults.update(
-                status=choices.EDBOARD_FETCH_STATUS_OK,
-                raw_html=raw_html,
-                edboard_html=edboard_html,
-                content_hash=hashlib.sha256(raw_html.encode("utf-8")).hexdigest(),
-            )
-        else:
-            defaults["status"] = (
-                choices.EDBOARD_FETCH_STATUS_NOT_FOUND
-                if http_status in {404, 410}
-                else choices.EDBOARD_FETCH_STATUS_ERROR
-            )
-        obj, _created = cls.objects.update_or_create(
-            scielo_journal=scielo_journal,
-            language=language,
-            defaults=defaults,
-        )
-        return obj
-
-    @classmethod
-    def get_extracted_html(cls, scielo_journal, language_code):
-        """
-        HTML extraído da página clássica. O idioma da página vem primeiro;
-        se ele não tiver conteúdo, segue a ordem de
-        EDBOARD_LANGUAGES_HTML_CLASSIC_WEBSITE.
-        """
-        language = (language_code or "")[:2]
-        by_language = {
-            board.language: board.edboard_html
-            for board in cls.objects.filter(
-                scielo_journal=scielo_journal,
-                status=choices.EDBOARD_FETCH_STATUS_OK,
-                edboard_html__isnull=False,
-            ).exclude(edboard_html="")
-        }
-        languages = [
-            code for code, _label in choices.EDBOARD_LANGUAGES_HTML_CLASSIC_WEBSITE
-        ]
-        if language in languages:
-            start = languages.index(language)
-            languages = languages[start:] + languages[:start]
-        return next((by_language[code] for code in languages if code in by_language), None)
 
 
 class EditorialBoardMemberFile(models.Model):
