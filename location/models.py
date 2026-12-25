@@ -119,7 +119,7 @@ class State(CommonControlField):
     panels = [FieldPanel("name"), FieldPanel("acronym")]
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return State.objects.filter(
             Q(name__icontains=search_term) | Q(acronym__icontains=search_term)
         )
@@ -367,7 +367,7 @@ class Country(CommonControlField, ClusterableModel):
     ]
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return Country.objects.filter(
             Q(name__icontains=search_term)
             | Q(acronym__icontains=search_term)
@@ -544,7 +544,7 @@ class Location(CommonControlField):
 
     # autocomplete_search_field = "country__name"
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return Location.objects.filter(
             Q(city__name__icontains=search_term)
             | Q(state__name__icontains=search_term)
