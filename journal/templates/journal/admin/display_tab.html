@@ -1,0 +1,34 @@
+{% load i18n wagtailadmin_tags %}
+
+{% help_block status="info" %}{% trans "The previews show what is already saved." %}{% endhelp_block %}
+{% for item in items %}
+    <fieldset class="website-section">
+        <legend class="w-label-1">
+            {{ item.collection }} –
+            {% trans "On the website:" %} {% if item.shows_records %}{{ section.records_label }}{% else %}{% trans "Classic website page" %}{% endif %}
+        </legend>
+        {% for error in item.form.errors.values %}
+            <div class="w-field__errors">{{ error }}</div>
+        {% endfor %}
+        <div class="website-section__options">
+            {% for option in item.options %}
+                <div>
+                    <label for="{{ option.radio.id_for_label }}">{{ option.radio.tag }} {{ option.radio.choice_label }}</label>
+                    {% if option.structured %}
+                        <p>
+                            {{ summary }}
+                            <a href="#tab-{{ section.records_tab }}" data-action="w-tabs#select:prevent" data-w-tabs-id-param="tab-{{ section.records_tab }}">{{ section.complete_label }}</a>
+                        </p>
+                    {% endif %}
+                    {% if option.preview %}
+                        <iframe sandbox="" title="{{ option.radio.choice_label }}" srcdoc="{{ option.preview|force_escape }}"></iframe>
+                    {% else %}
+                        <p>{% trans "There is no content to show." %}</p>
+                    {% endif %}
+                </div>
+            {% endfor %}
+        </div>
+    </fieldset>
+{% empty %}
+    {% help_block status="info" %}{% trans "This journal is not registered in any of your collections." %}{% endhelp_block %}
+{% endfor %}
