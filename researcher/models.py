@@ -267,7 +267,7 @@ class Researcher(CommonControlField):
     )
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return Researcher.objects.filter(
             Q(person_name__fullname__icontains=search_term)
             | Q(person_name__declared_name__icontains=search_term)
@@ -568,7 +568,7 @@ class PersonName(ResearchNameMixin, GenderMixin, CommonControlField):
         return self.fullname or self.declared_name
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return PersonName.objects.filter(
             Q(fullname__icontains=search_term) | Q(declared_name__icontains=search_term)
         )
@@ -703,7 +703,7 @@ class ResearcherIdentifier(CommonControlField, ClusterableModel):
     base_form_class = ResearcherForm
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(any_value):
+    def autocomplete_custom_queryset_filter(any_value, request=None):
         return ResearcherIdentifier.objects.filter(identifier__icontains=any_value)
 
     def autocomplete_label(self):
@@ -1100,7 +1100,7 @@ class NewResearcher(
         return str(self)
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return NewResearcher.objects.filter(
             fullname__icontains=search_term
         ).prefetch_related("affiliation", "orcid")
@@ -1359,7 +1359,7 @@ class ResearcherIds(CommonControlField):
     base_form_class = ResearcherForm
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(any_value):
+    def autocomplete_custom_queryset_filter(any_value, request=None):
         return ResearcherIds.objects.filter(
             identifier__icontains=any_value
         ).prefetch_related("researcher")
