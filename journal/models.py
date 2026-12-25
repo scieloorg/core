@@ -597,7 +597,7 @@ class Journal(CommonControlField, ClusterableModel):
         return str(self)
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         user = get_current_user()
 
         if not user or not user.is_authenticated:
@@ -3389,7 +3389,7 @@ class JournalTableOfContents(CharFieldLangMixin, CommonControlField):
         return str(self)
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return JournalTableOfContents.objects.filter(
             text__icontains=search_term
         ).distinct()
@@ -3488,7 +3488,7 @@ class JournalTocSection(Orderable, CommonControlField, ClusterableModel):
     ]
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return JournalTocSection.objects.filter(
             toc_items__text__icontains=search_term
         ).distinct()
