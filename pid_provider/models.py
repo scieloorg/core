@@ -2274,7 +2274,7 @@ class FixPidV2(CommonControlField):
 
     @staticmethod
     @profile_staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return FixPidV2.objects.filter(pid_provider_xml__v3__icontains=search_term)
 
     @profile_method
