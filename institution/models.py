@@ -617,7 +617,7 @@ class BaseInstitution(CommonControlField):
             return None
 
     @classmethod
-    def autocomplete_custom_queryset_filter(cls, any_value):
+    def autocomplete_custom_queryset_filter(cls, any_value, request=None):
         return cls.objects.filter(institution__institution_identification__name__icontains=any_value)
 
     @classmethod
