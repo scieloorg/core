@@ -2,6 +2,7 @@ from django.utils.translation import gettext_lazy as _
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSetGroup
 
+from collection.filters import CollectionFilterViewSetMixin
 from config.menu import get_menu_order
 from core.viewsets import CommonControlFieldViewSet
 from pid_provider.models import (
@@ -14,7 +15,7 @@ from pid_provider.models import (
 )
 
 
-class PidProviderXMLViewSet(CommonControlFieldViewSet):
+class PidProviderXMLViewSet(CollectionFilterViewSetMixin, CommonControlFieldViewSet):
     model = PidProviderXML
     menu_label = _("Pid Provider XMLs")
     menu_icon = "folder"
