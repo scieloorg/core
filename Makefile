@@ -59,6 +59,12 @@ ps:  ## See all containers using $(compose)
 rm:  ## Remove all containers using $(compose)
 	@docker compose -f $(compose) rm -f
 
+move_media: ## Move core/media to ../core_media_2, mounted by local.yml (run once, with the containers stopped)
+	@if [ -n "$$(docker compose -f $(compose) ps -q)" ]; then \
+		echo "Pare os containers antes: make stop"; exit 1; \
+	fi
+	@sh compose/local/move_media.sh core/media ../core_media_2
+
 django_shell:  ## Open python terminal from django $(compose)
 	@docker compose -f $(compose) run --rm django python manage.py shell
 
