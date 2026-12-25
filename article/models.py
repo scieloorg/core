@@ -1956,7 +1956,7 @@ class ArticleSource(CommonControlField):
     ]
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return ArticleSource.objects.filter(
             Q(url__icontains=search_term) | Q(file__icontains=search_term)
         )
@@ -2584,7 +2584,7 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
         return f"{self.article} - Affiliation"
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return ArticleAffiliation.objects.filter(
             Q(raw_text__icontains=search_term)
             | Q(raw_institution_name__icontains=search_term)
