@@ -714,6 +714,22 @@ class Journal(CommonControlField, ClusterableModel):
         FieldPanel("acronym_letters"),
     ]
 
+    # Campos que não ficam visíveis para a equipe editorial / editores
+    panels_policy_and_instructions = [
+        AutocompletePanel("digital_pa"),
+        InlinePanel("editorial_policy", label=_("Editorial Policy")),
+        InlinePanel("preparing_manuscript", label=_("Preparing Manuscript")),
+        InlinePanel(
+            "supp_docs_submission",
+            label=_("Supplementary Documents Required for Submission"),
+        ),
+        InlinePanel("acknowledgements", label=_("Acknowledgements")),
+        FieldPanel("author_name"),
+        FieldPanel("manuscript_length"),
+        AutocompletePanel("text_language"),
+        AutocompletePanel("abstract_language"),
+    ]
+
     edit_handler = TabbedInterface(
         [
             ObjectList(panels_titles, heading=_("Title")),
@@ -721,6 +737,10 @@ class Journal(CommonControlField, ClusterableModel):
             ObjectList(panels_website, heading=_("Website")),
             ObjectList(panels_scope_and_about, heading=_("Focus and Scope")),
             ObjectList(panels_open_science, heading=_("Open Science")),
+            ObjectList(
+                panels_policy_and_instructions,
+                heading=_("Policies and Instructions for Authors"),
+            ),
         ]
     )
 
@@ -2153,6 +2173,20 @@ class SciELOJournal(CommonControlField, ClusterableModel, SocialNetwork):
     )
     status = models.CharField(
         _("Status"), max_length=12, choices=choices.STATUS, null=True, blank=True
+    )
+    show_structured_editorial_board = models.BooleanField(
+        _("Show the member records on the website"),
+        default=False,
+        help_text=_(
+            "If unchecked, the website shows the page collected from the classic website"
+        ),
+    )
+    show_structured_author_instructions = models.BooleanField(
+        _("Show the instructions by topic on the website"),
+        default=False,
+        help_text=_(
+            "If unchecked, the website shows the page collected from the classic website"
+        ),
     )
 
     base_form_class = SciELOJournalModelForm
@@ -3669,6 +3703,10 @@ class ClassicWebsitePageHTML(models.Model):
             defaults=defaults,
         )
         return obj
+
+    @property
+    def clean_html(self):
+        return self.extracted_html and nh3.clean(self.extracted_html)
 
     @classmethod
     def get_extracted_html(cls, scielo_journal, language_code):
