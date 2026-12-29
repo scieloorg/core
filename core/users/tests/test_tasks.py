@@ -7,8 +7,11 @@ from core.users.tests.factories import UserFactory
 pytestmark = pytest.mark.django_db
 
 
-def test_user_count(settings):
+def test_user_count(settings, monkeypatch):
     """A basic test to execute the get_users_count Celery task."""
+    # os sinais do Celery chamam close_old_connections, que invalida
+    # a conexão dentro da transação de teste
+    monkeypatch.setattr("config.celery_signals.close_old_connections", lambda: None)
     UserFactory.create_batch(3)
     settings.CELERY_TASK_ALWAYS_EAGER = True
     task_result = get_users_count.delay()
