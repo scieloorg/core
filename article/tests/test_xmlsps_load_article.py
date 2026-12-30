@@ -364,13 +364,6 @@ EXPECTED_CONTRIB_PERSONS = {
     ("Ana", "Lima", None, None, None),
 }
 
-# (last_name, email)
-EXPECTED_CONTRIB_EMAILS = {
-    ("Silva", None),
-    ("Souza", "joao.souza@example.org"),  # xref corresp -> corresp[@id="c1"]/email
-    ("Lima", "ana.lima@example.org"),  # contrib/email
-}
-
 # aff: (orgname, orgdiv1, orgdiv2, país, código do país, estado, cidade)
 EXPECTED_AFFILIATIONS = {
     (
@@ -738,15 +731,25 @@ class LoadArticleFromXMLTest(XMLToArticleTestCase):
         self.assertEqual(set(got), EXPECTED_CONTRIB_PERSONS)
         self.assertEqual(len(got), len(EXPECTED_CONTRIB_PERSONS))
 
-    @unittest.expectedFailure
+    def get_contrib_emails(self, last_name):
+        return set(
+            self.article.contrib_persons.filter(last_name=last_name).values_list(
+                "email", flat=True
+            )
+        )
+
     def test_contrib_persons_email(self):
-        # Divergência conhecida: o email (de contrib/email ou do corresp
-        # referenciado pelo autor) não é gravado em ContribPerson.email.
-        got = {
-            (item.last_name, item.email)
-            for item in self.article.contrib_persons.filter(last_name__isnull=False)
-        }
-        self.assertEqual(got, EXPECTED_CONTRIB_EMAILS)
+        # contrib/email
+        self.assertEqual(self.get_contrib_emails("Lima"), {"ana.lima@example.org"})
+        # autor sem email no XML
+        self.assertEqual(self.get_contrib_emails("Silva"), {None})
+
+    @unittest.expectedFailure
+    def test_contrib_persons_email_from_corresp(self):
+        # Divergência conhecida: o email do corresp referenciado pelo autor
+        # (xref corresp -> corresp[@id="c1"]/email) não é gravado em
+        # ContribPerson.email.
+        self.assertEqual(self.get_contrib_emails("Souza"), {"joao.souza@example.org"})
 
     def test_affiliations(self):
         got = {
