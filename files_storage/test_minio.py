@@ -5,7 +5,16 @@ from unittest.mock import Mock, patch
 from django.test import TestCase
 from minio.error import S3Error
 
-from files_storage.minio import MinioStorage, MinioStorageNoSuchBucketError
+from files_storage.minio import MinioStorage, MinioStorageNoSuchBucketError, get_mimetype
+
+
+def test_get_mimetype():
+    assert get_mimetype("figure.WEBP") == "image/webp"
+    assert get_mimetype("article.xml") == "application/xml"
+    assert get_mimetype("supplement.docx") == (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    assert get_mimetype("unknown") == "application/octet-stream"
 
 
 class MinioStorageTest(TestCase):

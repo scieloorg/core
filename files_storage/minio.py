@@ -2,9 +2,9 @@
 import hashlib
 import json
 import logging
+import mimetypes
 import os
 import tempfile
-from mimetypes import types_map
 from zipfile import BadZipFile, ZipFile
 
 from minio import Minio
@@ -14,8 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 def get_mimetype(file_path):
-    name, ext = os.path.splitext(file_path)
-    return types_map.get(ext, "application/octet-stream")
+    return mimetypes.guess_type(file_path)[0] or "application/octet-stream"
 
 
 class SHA1Error(Exception):

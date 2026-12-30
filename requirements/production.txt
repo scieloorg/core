@@ -12,7 +12,7 @@
 # WEB SERVER & WSGI
 # ==============================================================================
 
-gunicorn==21.2.0  # https://github.com/benoitc/gunicorn
+gunicorn==23.0.0  # https://github.com/benoitc/gunicorn
 gevent==24.2.1  # http://www.gevent.org/
 
 # ==============================================================================
@@ -32,7 +32,7 @@ django-anymail  # https://github.com/anymail/django-anymail
 # ==============================================================================
 
 # Sentry
-sentry-sdk[django]==2.5.1  # https://github.com/getsentry/sentry-python
+sentry-sdk[django]==2.78.0  # https://github.com/getsentry/sentry-python
 
 # Elastic APM
 elastic-apm==6.26.3  # https://pypi.org/project/elastic-apm/
