@@ -564,7 +564,7 @@ class Location(CommonControlField):
 
     def __str__(self):
         return f"{_('Country')}: {self.country}, {_('State')}: {self.state}, {_('City')}: {self.city}"
-    
+
     @property
     def data(self):
         d = {
@@ -583,7 +583,7 @@ class Location(CommonControlField):
 
         if self.city:
             parts.append(self.city.name)
-        
+
         if self.state and self.state.acronym:
             parts.append(self.state.acronym)
 

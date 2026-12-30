@@ -1114,7 +1114,7 @@ class Article(
             .filter(count__gt=1)
             .values_list("sps_pkg_name", flat=True)
         )
-    
+
     @classmethod
     def find_duplicated_pid_v2(cls, journal=None, journal_id=None):
         # Busca em ambos os campos de ISSN
@@ -1941,7 +1941,7 @@ class ArticleSource(CommonControlField):
         verbose_name=_("Collection"),
         help_text=_("Related Collection instance"),
     )
-            
+
     base_form_class = CoreAdminModelForm
 
     panels = [
@@ -2059,9 +2059,9 @@ class ArticleSource(CommonControlField):
             obj.updated_by = user
             obj.save()
         return obj
-    
+
     def update(
-        self, 
+        self,
         source_date,
         collection,
         pid,
@@ -2238,7 +2238,7 @@ class ArticleSource(CommonControlField):
                 if force_update or not self.pid_provider_xml:
                     # atribui pid_provider_xml
                     self.request_pid(
-                        user, force_update, auto_solve_pid_conflict, 
+                        user, force_update, auto_solve_pid_conflict,
                     )
                     changed = True
 
@@ -2504,7 +2504,7 @@ def check_url(url, timeout=None):
 class ArticleAffiliation(AffiliationMixin, CommonControlField):
     """
     Represents an affiliation associated with an article.
-    
+
     Inherits from AffiliationMixin (which provides raw organization fields and
     organization FK) and CommonControlField (for audit fields).
     """
@@ -2514,7 +2514,7 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
         related_name="affiliations",
         verbose_name=_("Article"),
     )
-    
+
     # Raw level fields for organization division
     raw_level_1 = models.CharField(
         _("Raw Level 1"),
@@ -2537,7 +2537,7 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
         blank=True,
         help_text=_("Raw third level of organization division"),
     )
-    
+
     # Normalized affiliation reference
     normalized = models.ForeignKey(
         NormAffiliation,
@@ -2606,28 +2606,28 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
     def get(cls, article, organization=None, **kwargs):
         """
         Get an article affiliation by article and organization or other parameters.
-        
+
         Args:
             article: Article instance
             organization: Organization instance (optional)
-            **kwargs: Additional filter parameters including raw_level_1, raw_level_2, 
+            **kwargs: Additional filter parameters including raw_level_1, raw_level_2,
                      raw_level_3, normalized, and any raw organization fields
-            
+
         Returns:
             ArticleAffiliation instance
-            
+
         Raises:
             ValueError: If article is not provided
             cls.DoesNotExist: If no matching instance found
         """
         if not article:
             raise ValueError("ArticleAffiliation.get requires article parameter")
-        
+
         params = {"article": article}
         if organization:
             params["organization"] = organization
         params.update(kwargs)
-        
+
         try:
             return cls.objects.get(**params)
         except cls.MultipleObjectsReturned:
@@ -2637,41 +2637,41 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
     def create(cls, user, article, organization=None, **kwargs):
         """
         Create a new article affiliation.
-        
+
         Args:
             user: User creating the instance
             article: Article instance
             organization: Organization instance (optional)
             **kwargs: Additional field values including raw fields and level fields
-            
+
         Returns:
             New ArticleAffiliation instance
         """
         if not article:
             raise ValueError("ArticleAffiliation.create requires article parameter")
-        
+
         obj = cls()
         obj.article = article
         if organization:
             obj.organization = organization
-        
+
         # Set raw organization fields if provided (using parent class constant)
         for field in cls.RAW_ORGANIZATION_FIELDS:
             if field in kwargs:
                 setattr(obj, field, kwargs[field])
-        
+
         # Set raw level fields if provided
         for field in ['raw_level_1', 'raw_level_2', 'raw_level_3']:
             if field in kwargs:
                 setattr(obj, field, kwargs[field])
-        
+
         # Set normalized field if provided
         if 'normalized' in kwargs:
             obj.normalized = kwargs['normalized']
-        
+
         if user:
             obj.creator = user
-        
+
         obj.save()
         return obj
 
@@ -2679,24 +2679,24 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
     def create_or_update(cls, user, article, organization=None, **kwargs):
         """
         Create a new article affiliation or update an existing one.
-        
+
         Lookup strategy (in priority order):
         1. If organization is provided, lookup by article + organization
         2. Otherwise, lookup by article + raw_text if provided
         3. Otherwise, lookup by article + raw_institution_name if provided
-        
+
         Args:
             user: User creating/updating the instance
             article: Article instance
             organization: Organization instance (optional, used for lookup)
             **kwargs: Additional field values including level fields
-            
+
         Returns:
             ArticleAffiliation instance (created or updated)
         """
         if not article:
             raise ValueError("ArticleAffiliation.create_or_update requires article parameter")
-        
+
         try:
             # Build lookup parameters
             lookup_params = {"article": article}
@@ -2706,43 +2706,43 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
                 lookup_params["raw_text"] = kwargs['raw_text']
             elif 'raw_institution_name' in kwargs and kwargs['raw_institution_name']:
                 lookup_params["raw_institution_name"] = kwargs['raw_institution_name']
-            
+
             obj = cls.get(**lookup_params)
-            
+
             # Update fields
             if organization:
                 obj.organization = organization
-            
+
             # Update raw organization fields (using parent class constant)
             for field in cls.RAW_ORGANIZATION_FIELDS:
                 if field in kwargs:
                     setattr(obj, field, kwargs[field])
-            
+
             # Update raw level fields
             for field in ['raw_level_1', 'raw_level_2', 'raw_level_3']:
                 if field in kwargs:
                     setattr(obj, field, kwargs[field])
-            
+
             # Update normalized field
             if 'normalized' in kwargs:
                 obj.normalized = kwargs['normalized']
-            
+
             if user:
                 obj.updated_by = user
-            
+
             obj.save()
             return obj
-            
+
         except cls.DoesNotExist:
             return cls.create(user=user, article=article, organization=organization, **kwargs)
 
     def set_normalized(self, user, organization=None, location=None, level_1=None, level_2=None, level_3=None):
         """
         Set the normalized affiliation for this article affiliation.
-        
+
         This method creates or retrieves a NormAffiliation instance and links it to
         this ArticleAffiliation.
-        
+
         Args:
             user: User performing the operation
             organization: Organization instance (optional)
@@ -2750,7 +2750,7 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
             level_1: First level of division (optional)
             level_2: Second level of division (optional)
             level_3: Third level of division (optional)
-            
+
         Returns:
             The updated ArticleAffiliation instance
         """
@@ -2770,15 +2770,15 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
     def update_normalized(self, user, **kwargs):
         """
         Update the normalized affiliation linked to this article affiliation.
-        
+
         If no normalized affiliation exists, creates one. If updating would violate
         the unique_together constraint, reuses an existing matching NormAffiliation.
-        
+
         Args:
             user: User performing the operation
-            **kwargs: Fields to update in NormAffiliation (organization, location, 
+            **kwargs: Fields to update in NormAffiliation (organization, location,
                      level_1, level_2, level_3)
-            
+
         Returns:
             The updated ArticleAffiliation instance
         """
@@ -2786,7 +2786,7 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
             # Check if we're updating any unique_together fields
             unique_fields = ('organization', 'location', 'level_1', 'level_2', 'level_3')
             updating_unique = any(field in kwargs for field in unique_fields)
-            
+
             if updating_unique:
                 # Build the target combination of unique_together values
                 target_values = {}
@@ -2795,7 +2795,7 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
                         target_values[field] = kwargs[field]
                     else:
                         target_values[field] = getattr(self.normalized, field, None)
-                
+
                 # Check if another NormAffiliation with this combination already exists
                 from django.db.models import Q
                 existing = NormAffiliation.objects.filter(
@@ -2805,7 +2805,7 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
                     level_2=target_values['level_2'],
                     level_3=target_values['level_3'],
                 ).exclude(pk=self.normalized.pk).first()
-                
+
                 if existing:
                     # Reuse the existing NormAffiliation instead of updating
                     self.normalized = existing
@@ -2826,7 +2826,7 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
         else:
             # Create new normalized affiliation
             self.normalized = NormAffiliation.create(user=user, **kwargs)
-        
+
         self.updated_by = user
         self.save()
         return self
@@ -2834,10 +2834,10 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
     def clear_normalized(self, user):
         """
         Remove the link to the normalized affiliation.
-        
+
         Args:
             user: User performing the operation
-            
+
         Returns:
             The updated ArticleAffiliation instance
         """
@@ -2849,19 +2849,19 @@ class ArticleAffiliation(AffiliationMixin, CommonControlField):
 
 class ContribCollab(CollabMixin, CommonControlField):
     """
-    Represents a collaboration (research group or consortium) associated with 
+    Represents a collaboration (research group or consortium) associated with
     an article contributor's affiliation.
-    
+
     This model is used to track when contributors work as part of a larger
     collaboration, such as research groups, consortiums, or multi-institutional
-    initiatives. It links a collaboration name to a specific article and 
+    initiatives. It links a collaboration name to a specific article and
     optionally to an affiliation.
-    
+
     Use cases:
         - Research consortiums (e.g., "COVID-19 Research Network")
         - Multi-institutional research groups
         - Collaborative initiatives credited in publications
-    
+
     Inherits from CollabMixin (which provides the collab field) and
     CommonControlField (for audit fields).
     """
@@ -2907,16 +2907,16 @@ class ContribCollab(CollabMixin, CommonControlField):
     def get(cls, article, collab, affiliation=None, **kwargs):
         """
         Get a contrib collab by article, collab, and affiliation or other parameters.
-        
+
         Args:
             article: Article instance (required)
             collab: Collaboration name (required)
             affiliation: ArticleAffiliation instance (optional)
             **kwargs: Additional filter parameters
-            
+
         Returns:
             ContribCollab instance
-            
+
         Raises:
             ValueError: If article or collab is not provided
             cls.DoesNotExist: If no matching instance found
@@ -2925,12 +2925,12 @@ class ContribCollab(CollabMixin, CommonControlField):
             raise ValueError("ContribCollab.get requires article parameter")
         if not collab:
             raise ValueError("ContribCollab.get requires collab parameter")
-        
+
         params = {"article": article, "collab": collab}
         if affiliation:
             params["affiliation"] = affiliation
         params.update(kwargs)
-        
+
         try:
             return cls.objects.get(**params)
         except cls.MultipleObjectsReturned:
@@ -2940,17 +2940,17 @@ class ContribCollab(CollabMixin, CommonControlField):
     def create(cls, user, article, collab, affiliation=None, **kwargs):
         """
         Create a new contrib collab.
-        
+
         Args:
             user: User creating the instance
             article: Article instance (required)
             collab: Collaboration name (required)
             affiliation: ArticleAffiliation instance (optional)
             **kwargs: Additional field values
-            
+
         Returns:
             New ContribCollab instance
-            
+
         Raises:
             ValueError: If article or collab is not provided
         """
@@ -2958,21 +2958,21 @@ class ContribCollab(CollabMixin, CommonControlField):
             raise ValueError("ContribCollab.create requires article parameter")
         if not collab:
             raise ValueError("ContribCollab.create requires collab parameter")
-        
+
         obj = cls()
         obj.article = article
         obj.collab = collab
         if affiliation:
             obj.affiliation = affiliation
-        
+
         # Set any additional fields from kwargs
         for key, value in kwargs.items():
             if hasattr(obj, key):
                 setattr(obj, key, value)
-        
+
         if user:
             obj.creator = user
-        
+
         obj.save()
         return obj
 
@@ -2980,20 +2980,20 @@ class ContribCollab(CollabMixin, CommonControlField):
     def create_or_update(cls, user, article, collab, affiliation=None, **kwargs):
         """
         Create a new contrib collab or update an existing one.
-        
+
         Lookup strategy: Uses article + collab + affiliation (if provided) to find existing record.
         If a record exists with these identifiers, it will be updated. Otherwise, a new one is created.
-        
+
         Args:
             user: User creating/updating the instance
             article: Article instance (required)
             collab: Collaboration name (required)
             affiliation: ArticleAffiliation instance (optional, used for lookup)
             **kwargs: Additional field values
-            
+
         Returns:
             ContribCollab instance (created or updated)
-            
+
         Raises:
             ValueError: If article or collab is not provided
         """
@@ -3001,30 +3001,30 @@ class ContribCollab(CollabMixin, CommonControlField):
             raise ValueError("ContribCollab.create_or_update requires article parameter")
         if not collab:
             raise ValueError("ContribCollab.create_or_update requires collab parameter")
-        
+
         try:
             # Build lookup parameters
             lookup_params = {"article": article, "collab": collab}
             if affiliation:
                 lookup_params["affiliation"] = affiliation
-            
+
             obj = cls.get(article=article, collab=collab, affiliation=affiliation, **kwargs)
-            
+
             # Update fields
             if affiliation is not None:
                 obj.affiliation = affiliation
-            
+
             # Update any additional fields from kwargs
             for key, value in kwargs.items():
                 if hasattr(obj, key):
                     setattr(obj, key, value)
-            
+
             if user:
                 obj.updated_by = user
-            
+
             obj.save()
             return obj
-            
+
         except cls.DoesNotExist:
             return cls.create(user=user, article=article, collab=collab, affiliation=affiliation, **kwargs)
 
@@ -3032,10 +3032,10 @@ class ContribCollab(CollabMixin, CommonControlField):
 class ContribPerson(ResearchNameMixin, CommonControlField):
     """
     Represents a person contributor associated with an article.
-    
+
     This model tracks individual contributors to an article, including their
     personal information (name, ORCID, email) and affiliation details.
-    
+
     Inherits from ResearchNameMixin (which provides name-related fields like
     given_names, last_name, suffix, fullname, declared_name) and CommonControlField
     (for audit fields).
@@ -3046,7 +3046,7 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
         related_name="contrib_persons",
         verbose_name=_("Article"),
     )
-    
+
     affiliation = models.ForeignKey(
         ArticleAffiliation,
         on_delete=models.SET_NULL,
@@ -3055,7 +3055,7 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
         related_name="contrib_persons",
         verbose_name=_("Affiliation"),
     )
-    
+
     orcid = models.CharField(
         _("ORCID"),
         max_length=19,  # ORCID format: 0000-0002-1825-0097 (19 chars: 16 digits + 3 hyphens)
@@ -3063,14 +3063,14 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
         blank=True,
         help_text=_("ORCID identifier (e.g., 0000-0002-1825-0097)"),
     )
-    
+
     email = models.EmailField(
         _("Email"),
         max_length=254,
         null=True,
         blank=True,
     )
-    
+
     panels = [
         AutocompletePanel("article"),
         FieldPanel("declared_name"),
@@ -3082,16 +3082,16 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
         FieldPanel("email"),
         AutocompletePanel("affiliation"),
     ]
-    
+
     base_form_class = CoreAdminModelForm
-    
+
     class Meta:
         indexes = [
             models.Index(fields=["article"]),
             models.Index(fields=["affiliation"]),
             models.Index(fields=["orcid"]),
         ]
-    
+
     def __str__(self):
         parts = [str(self.article)]
         if self.names:
@@ -3099,7 +3099,7 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
         if self.affiliation:
             parts.append(str(self.affiliation))
         return " - ".join(parts)
-    
+
     @property
     def data(self):
         return dict(
@@ -3110,65 +3110,65 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
             last_name=self.last_name,
             suffix=self.suffix
         )
-    
+
     def get_formatted_fullname(self, use_comma_separator=True, suffix_position="end"):
         """
         Get formatted full name from name components.
-        
+
         Args:
             use_comma_separator: If True, adds comma separator after last_name and other parts (default: True)
             suffix_position: Position of suffix - "end" for "last_name, suffix, given_names" (default)
                            or "after_given" for "last_name, given_names, suffix"
-        
+
         Returns:
             Formatted name string or None if no name components available
-            
+
         Raises:
             ValueError: If suffix_position is not "end" or "after_given"
         """
         if suffix_position not in ("end", "after_given"):
             raise ValueError(f"suffix_position must be 'end' or 'after_given', got '{suffix_position}'")
-        
+
         if not any([self.last_name, self.given_names, self.suffix]):
             return None
-        
+
         parts = []
-        
+
         if self.last_name:
             parts.append(self.last_name)
-        
+
         if suffix_position == "end" and self.suffix:
             parts.append(self.suffix)
-        
+
         if self.given_names:
             parts.append(self.given_names)
-        
+
         if suffix_position == "after_given" and self.suffix:
             parts.append(self.suffix)
-        
+
         sep = ", " if use_comma_separator else " "
         return sep.join(parts)
-    
+
     @property
     def names(self):
         """
         Get the best available name representation.
-        
+
         Returns fullname if available, otherwise declared_name if available,
         otherwise returns formatted name from components without comma separators
         (e.g., "Silva Jr Paulo" instead of "Silva, Jr, Paulo").
-        
+
         Returns:
             Name string or None if no name information available
         """
         return self.fullname or self.declared_name or self.get_formatted_fullname(use_comma_separator=False, suffix_position="end")
-    
+
     @classmethod
-    def get(cls, article, declared_name=None, orcid=None, given_names=None, 
+    def get(cls, article, declared_name=None, orcid=None, given_names=None,
             last_name=None, suffix=None, affiliation=None):
         """
         Get a contrib person by article and identifying parameters.
-        
+
         Args:
             article: Article instance (required)
             declared_name: Declared name of the person (optional)
@@ -3179,17 +3179,17 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
             affiliation: ArticleAffiliation instance (optional). When given,
                 it is part of the lookup, since the same person has one
                 record per affiliation.
-            
+
         Returns:
             ContribPerson instance
-            
+
         Raises:
             ValueError: If article is not provided
             cls.DoesNotExist: If no matching instance found
         """
         if not article:
             raise ValueError("ContribPerson.get requires article parameter")
-        
+
         params = dict(
             article=article,
             declared_name=declared_name,
@@ -3204,14 +3204,14 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
             return cls.objects.get(**params)
         except cls.MultipleObjectsReturned:
             return cls.objects.filter(**params).first()
-    
+
     @classmethod
-    def create(cls, user, article, declared_name=None, given_names=None, 
-               last_name=None, suffix=None, orcid=None, email=None, 
+    def create(cls, user, article, declared_name=None, given_names=None,
+               last_name=None, suffix=None, orcid=None, email=None,
                affiliation=None):
         """
         Create a new contrib person.
-        
+
         Args:
             user: User creating the instance
             article: Article instance (required)
@@ -3222,16 +3222,16 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
             orcid: ORCID identifier (optional)
             email: Email address (optional)
             affiliation: ArticleAffiliation instance (optional)
-            
+
         Returns:
             New ContribPerson instance
-            
+
         Raises:
             ValueError: If article is not provided
         """
         if not article:
             raise ValueError("ContribPerson.create requires article parameter")
-        
+
         obj = cls()
         obj.article = article
         if declared_name is not None:
@@ -3248,7 +3248,7 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
             obj.email = email
         if affiliation is not None:
             obj.affiliation = affiliation
-        
+
         if user:
             obj.creator = user
 
@@ -3260,19 +3260,19 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
                 article, declared_name, orcid, given_names, last_name, suffix,
                 affiliation=affiliation,
             )
-    
+
     @classmethod
     def create_or_update(cls, user, article, declared_name=None, given_names=None,
                         last_name=None, suffix=None, orcid=None, email=None,
                         affiliation=None):
         """
         Create a new contrib person or update an existing one.
-        
-        Lookup strategy: Uses article + declared_name + orcid + given_names + 
-        last_name + suffix + affiliation (when provided) to find existing record. If a record 
-        exists with these identifiers, it will be updated. Otherwise, a new one 
+
+        Lookup strategy: Uses article + declared_name + orcid + given_names +
+        last_name + suffix + affiliation (when provided) to find existing record. If a record
+        exists with these identifiers, it will be updated. Otherwise, a new one
         is created.
-        
+
         Args:
             user: User creating/updating the instance
             article: Article instance (required)
@@ -3283,22 +3283,22 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
             orcid: ORCID identifier (optional)
             email: Email address (optional)
             affiliation: ArticleAffiliation instance (optional)
-            
+
         Returns:
             ContribPerson instance (created or updated)
-            
+
         Raises:
             ValueError: If article is not provided
         """
         if not article:
             raise ValueError("ContribPerson.create_or_update requires article parameter")
-        
+
         try:
             obj = cls.get(
                 article, declared_name, orcid, given_names, last_name, suffix,
                 affiliation=affiliation,
             )
-            
+
             # Update fields (including those used in lookup for consistency)
             if declared_name is not None:
                 obj.declared_name = declared_name
@@ -3314,13 +3314,13 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
                 obj.email = email
             if affiliation is not None:
                 obj.affiliation = affiliation
-            
+
             if user:
                 obj.updated_by = user
-            
+
             obj.save()
             return obj
-            
+
         except cls.DoesNotExist:
             return cls.create(
                 user=user,
@@ -3333,15 +3333,15 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
                 email=email,
                 affiliation=affiliation
             )
-    
+
     def add_orcid(self, user, orcid):
         """
         Add or update the ORCID identifier for this contributor.
-        
+
         Args:
             user: User performing the operation
             orcid: ORCID identifier string
-            
+
         Returns:
             The updated ContribPerson instance
         """
@@ -3349,18 +3349,18 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
         self.updated_by = user
         self.save()
         return self
-    
-    def add_raw_affiliation(self, user, raw_text=None, raw_institution_name=None, 
-                           raw_country_name=None, raw_country_code=None, 
-                           raw_state_name=None, raw_state_acron=None, 
-                           raw_city_name=None, raw_level_1=None, 
+
+    def add_raw_affiliation(self, user, raw_text=None, raw_institution_name=None,
+                           raw_country_name=None, raw_country_code=None,
+                           raw_state_name=None, raw_state_acron=None,
+                           raw_city_name=None, raw_level_1=None,
                            raw_level_2=None, raw_level_3=None):
         """
         Add or update raw affiliation data for this contributor.
-        
+
         Creates or updates an ArticleAffiliation with raw affiliation information
         and links it to this ContribPerson.
-        
+
         Args:
             user: User performing the operation
             raw_text: Raw affiliation text (optional)
@@ -3373,7 +3373,7 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
             raw_level_1: Raw first level division (optional)
             raw_level_2: Raw second level division (optional)
             raw_level_3: Raw third level division (optional)
-            
+
         Returns:
             The updated ContribPerson instance
         """
@@ -3399,29 +3399,29 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
             aff_kwargs["raw_level_2"] = raw_level_2
         if raw_level_3:
             aff_kwargs["raw_level_3"] = raw_level_3
-        
+
         # Create or update the affiliation
         affiliation = ArticleAffiliation.create_or_update(
             user=user,
             article=self.article,
             **aff_kwargs
         )
-        
+
         # Link it to this contrib person
         self.affiliation = affiliation
         self.updated_by = user
         self.save()
         return self
-    
+
     def add_normalized_affiliation(self, user, organization=None, location=None,
                                    level_1=None, level_2=None, level_3=None):
         """
         Add normalized affiliation data to this contributor's affiliation.
-        
+
         This method completes the affiliation.normalized field by creating or
         updating a NormAffiliation and linking it to the ArticleAffiliation.
         If this ContribPerson doesn't have an affiliation yet, one will be created.
-        
+
         Args:
             user: User performing the operation
             organization: Organization instance (optional)
@@ -3429,7 +3429,7 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
             level_1: First level of organization division (optional)
             level_2: Second level of organization division (optional)
             level_3: Third level of organization division (optional)
-            
+
         Returns:
             The updated ContribPerson instance
         """
@@ -3439,7 +3439,7 @@ class ContribPerson(ResearchNameMixin, CommonControlField):
                 user=user,
                 article=self.article
             )
-        
+
         # Add normalized affiliation to the ArticleAffiliation
         self.affiliation.set_normalized(
             user=user,
