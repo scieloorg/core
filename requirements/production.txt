@@ -12,8 +12,8 @@
 # WEB SERVER & WSGI
 # ==============================================================================
 
-gunicorn==23.0.0  # https://github.com/benoitc/gunicorn
-gevent==24.2.1  # http://www.gevent.org/
+gunicorn[gevent]==27.0.1  # https://github.com/benoitc/gunicorn
+gevent==26.9.0  # http://www.gevent.org/
 
 # ==============================================================================
 # DATABASE
