@@ -6,6 +6,7 @@ from django.utils.translation import gettext_lazy as _
 
 from core.utils.similarity import how_similar
 from pid_provider import exceptions
+from pid_provider.match_review import review_responses
 
 
 def fix_xml_with_pre_data(xml_with_pre):
@@ -41,7 +42,24 @@ def fix_get_data_to_compare(xml_adapter):
     data["body_fragment_fingerprint"] = xml_with_pre.body_fragment_fingerprint
     data["surnames"] = xml_with_pre.surnames
     data["pid_v2"] = xml_with_pre.v2
+    data["place"] = get_place(xml_adapter)
     return data
+
+
+def get_place(xml_adapter):
+    """
+    Fascículo e localização do artigo, normalizados como em PidProviderXML
+    (ver PidProviderXML._add_issue). Não entra na nota: é usado para rever o
+    candidato reprovado (ver match_review.is_same_place).
+    """
+    return {
+        "pub_year": xml_adapter.pub_year or xml_adapter.article_pub_year,
+        "volume": zero_to_none(xml_adapter.volume),
+        "number": zero_to_none(xml_adapter.number),
+        "suppl": xml_adapter.suppl,
+        "elocation_id": xml_adapter.elocation_id,
+        "fpage": xml_adapter.fpage,
+    }
 
 
 def fix_get_article_data(xml_with_pre, max_length=300):
@@ -539,6 +557,23 @@ class QueryBuilderPidProviderXML:
             return q & Q(**self.article_location_params)
         return q & self.article_data_query
 
+
+def get_sorted_results(responses, items):
+    """
+    Ordena os candidatos do mais para o menos similar. No empate, vem antes o
+    atualizado por último e, em seguida, o de maior id.
+
+    Retorna lista de (nota, data de atualização, id do candidato)
+    """
+    return sorted(
+        (
+            (response["percentual_score"], items[item_id].updated.isoformat(), item_id)
+            for item_id, response in responses.items()
+        ),
+        reverse=True,
+    )
+
+
 def get_best_match(results, xml_adapter_data):
     """
     Compara uma lista de candidatos (PidProviderXML) com os dados do XML
@@ -578,17 +613,13 @@ def get_best_match(results, xml_adapter_data):
         excluindo o próprio "registered".
     """
     detail = {}
-    found = []
-    items = {}
-    responses = {}
     min_rate = settings.PID_PROVIDER_MIN_RATE
-    for item in results:
-        item_data = item.data_to_compare
-        response = compare(item_data, xml_adapter_data)
-        items[item.id] = item
-        responses[item.id] = response
-        found.append((response["percentual_score"], item.updated.isoformat(), item.id))
-    found = sorted(found, reverse=True)
+    items = {item.id: item for item in results}
+    responses = {
+        item.id: compare(item.data_to_compare, xml_adapter_data) for item in results
+    }
+    responses = review_responses(responses, items, xml_adapter_data, min_rate)
+    found = get_sorted_results(responses, items)
 
     def get_item_data(item_id):
         # item.data consulta o banco: obtido somente para os itens

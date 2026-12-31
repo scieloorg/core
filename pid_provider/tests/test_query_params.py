@@ -141,7 +141,8 @@ class FixGetDataToCompareTests(SimpleTestCase):
     e adiciona/sobrescreve, direto de xml_adapter.xml_with_pre:
     "body_fragment_fingerprint", "surnames" e "pid_v2" (este último lido
     de xml_with_pre.v2, usado como critério extra de desambiguidade
-    quando não há dados textuais suficientes para comparar).
+    quando não há dados textuais suficientes para comparar). Adiciona também
+    "place", o fascículo e a localização do artigo (ver match_review).
     """
 
     def test_adds_body_fragment_fingerprint_surnames_and_pid_v2(self):
@@ -150,6 +151,13 @@ class FixGetDataToCompareTests(SimpleTestCase):
         adapter.xml_with_pre.body_fragment_fingerprint = "fp-corpo"
         adapter.xml_with_pre.surnames = "Silva Souza"
         adapter.xml_with_pre.v2 = "V2-1"
+        adapter.pub_year = None
+        adapter.article_pub_year = "2026"
+        adapter.volume = "20"
+        adapter.number = "0"
+        adapter.suppl = None
+        adapter.elocation_id = None
+        adapter.fpage = "35"
 
         result = fix_get_data_to_compare(adapter)
 
@@ -160,6 +168,14 @@ class FixGetDataToCompareTests(SimpleTestCase):
                 "body_fragment_fingerprint": "fp-corpo",
                 "surnames": "Silva Souza",
                 "pid_v2": "V2-1",
+                "place": {
+                    "pub_year": "2026",
+                    "volume": "20",
+                    "number": None,
+                    "suppl": None,
+                    "elocation_id": None,
+                    "fpage": "35",
+                },
             },
         )
 
