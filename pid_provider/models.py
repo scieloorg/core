@@ -963,8 +963,16 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
 
     @classmethod
     def delete_queryset(cls, qs):
+        """
+        Apaga os registros e os dados que só existem por causa deles
+
+        PidProviderXMLRegistration é mantido, sem o vínculo, como histórico.
+        Artigos: ver pid_provider.record_elimination
+        """
+        FixPidV2.objects.filter(pid_provider_xml__in=qs).delete()
         OtherPid.objects.filter(pid_provider_xml__in=qs).delete()
         CollectionPidV2.objects.filter(pid_provider_xml__in=qs).delete()
+        XMLVersion.objects.filter(pid_provider_xml__in=qs).delete()
         qs.delete()
 
     @classmethod
@@ -2512,3 +2520,32 @@ class PidProviderXMLRegistration(CommonControlField):
         except Exception as e:
             logging.exception(f"Unable to record PidProviderXMLRegistration: {e}")
             return None
+
+
+class PidV3Elimination(CommonControlField):
+    """
+    Auditoria das eliminações de PID v3 pedidas pelo Upload.
+
+    ``creator`` é o usuário da API que enviou o comando, e ``created``, a data
+    da eliminação. ``detail`` identifica o que foi eliminado. Não tem vínculo
+    com os registros, porque eles deixam de existir.
+    """
+
+    wagtail_reference_index_ignore = True
+
+    pid_v3 = models.CharField(_("PID v3"), max_length=23)
+    total_records = models.PositiveIntegerField(_("PID records"), default=0)
+    total_articles = models.PositiveIntegerField(_("Articles"), default=0)
+    detail = models.JSONField(_("Detail"), null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created"]
+        verbose_name = _("PID v3 elimination")
+        verbose_name_plural = _("PID v3 eliminations")
+        indexes = [
+            models.Index(fields=["pid_v3"]),
+            models.Index(fields=["-created"]),
+        ]
+
+    def __str__(self):
+        return f"{self.pid_v3} {self.created}"
