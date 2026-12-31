@@ -5,7 +5,11 @@ from unittest.mock import Mock, patch
 from django.test import TestCase
 from minio.error import S3Error
 
-from files_storage.minio import MinioStorage, MinioStorageNoSuchBucketError, get_mimetype
+from files_storage.minio import (
+    MinioStorage,
+    MinioStorageNoSuchBucketError,
+    get_mimetype,
+)
 
 
 def test_get_mimetype():
