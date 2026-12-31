@@ -6140,3 +6140,19 @@ msgstr "Limpiar"
 #, python-format
 msgid "Issue saved, but it could not be associated with its collections: %s"
 msgstr "Fascículo guardado, pero no fue posible asociarlo a sus colecciones: %s"
+
+#: pid_provider/models.py
+msgid "PID v3"
+msgstr "PID v3"
+
+#: pid_provider/models.py
+msgid "PID records"
+msgstr "Registros de PID"
+
+#: pid_provider/models.py
+msgid "PID v3 elimination"
+msgstr "Eliminación de PID v3"
+
+#: pid_provider/models.py
+msgid "PID v3 eliminations"
+msgstr "Eliminaciones de PID v3"
