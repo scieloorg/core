@@ -209,11 +209,11 @@ def zero_to_none(data):
 class QueryBuilderPidProviderXML:
     """
     Construtor de queries para busca de PidProviderXML.
-    
+
     Centraliza toda a lógica de construção de queries complexas
     para buscar documentos por múltiplos critérios.
     """
-    
+
     def __init__(self, xml_adapter):
         """
         Inicializa o construtor de queries obtendo os dados do adaptador.
@@ -282,7 +282,7 @@ class QueryBuilderPidProviderXML:
             pkg_names.add(self.xml_adapter.sps_pkg_name)
         pkg_names.update(self.xml_adapter.xml_with_pre.deprecated_sps_pkg_name_list)
         return {item for item in pkg_names if item}
-    
+
     def validate_input_data(self):
         """
         Garante que o XML de entrada tem parâmetros suficientes para
@@ -323,7 +323,7 @@ class QueryBuilderPidProviderXML:
         raise exceptions.NotEnoughParametersToGetPidProviderXMLError()
 
     # ========== Queries Construídas ==========
-    
+
     @property
     def identifier_queries(self):
         """
@@ -395,22 +395,22 @@ class QueryBuilderPidProviderXML:
         q = Q()
         issn_electronic = self.adapter_data.get("issn_electronic")
         issn_print = self.adapter_data.get("issn_print")
-        
+
         if not issn_electronic and not issn_print:
             raise exceptions.RequiredISSNErrorToGetPidProviderXMLError(
                 _("Required Print or Electronic ISSN to identify XML {}").format(
                     self.xml_adapter.pkg_name,
                 )
             )
-        
+
         if issn_electronic:
             q |= Q(issn_electronic=issn_electronic)
-        
+
         if issn_print:
             q |= Q(issn_print=issn_print)
-        
+
         return q
-           
+
     @property
     def issue_params(self):
         """
@@ -520,7 +520,7 @@ class QueryBuilderPidProviderXML:
         """
         if issue:
             q = (
-                Q(**self.issue_params) & 
+                Q(**self.issue_params) &
                 Q(**self.article_location_params)
             )
             if flexible:
