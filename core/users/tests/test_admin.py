@@ -1,3 +1,5 @@
+from secrets import token_urlsafe
+
 import pytest
 from django.urls import reverse
 
@@ -22,16 +24,26 @@ class TestUserAdmin:
         response = admin_client.get(url)
         assert response.status_code == 200
 
+        password = token_urlsafe(24)
         response = admin_client.post(
             url,
             data={
                 "username": "test",
-                "password1": "My_R@ndom-P@ssw0rd",
-                "password2": "My_R@ndom-P@ssw0rd",
+                "usable_password": "true",
+                "password1": password,
+                "password2": password,
             },
         )
         assert response.status_code == 302
-        assert User.objects.filter(username="test").exists()
+        assert User.objects.get(username="test").check_password(password)
+
+    def test_add_without_local_password(self, admin_client):
+        response = admin_client.post(
+            reverse("admin:users_user_add"),
+            data={"username": "external", "usable_password": "false"},
+        )
+        assert response.status_code == 302
+        assert not User.objects.get(username="external").has_usable_password()
 
     def test_view_user(self, admin_client):
         user = User.objects.get(username="admin")

@@ -7,6 +7,7 @@ from django.contrib.sessions.middleware import SessionMiddleware
 from django.http import HttpRequest, HttpResponseRedirect
 from django.test import RequestFactory
 from django.urls import reverse
+from django.utils.translation import gettext
 
 from core.users.forms import UserAdminChangeForm
 from core.users.models import User
@@ -35,7 +36,9 @@ class TestUserUpdateView:
 
         view.request = request
 
-        assert view.get_success_url() == f"/pt-br/users/{user.username}/"
+        assert view.get_success_url() == reverse(
+            "users:detail", kwargs={"username": user.username}
+        )
 
     def test_get_object(self, user: User, rf: RequestFactory):
         view = UserUpdateView()
@@ -63,7 +66,7 @@ class TestUserUpdateView:
         view.form_valid(form)
 
         messages_sent = [m.message for m in messages.get_messages(request)]
-        assert messages_sent == ["Informação atualizada com sucesso"]
+        assert messages_sent == [gettext("Information successfully updated")]
 
 
 class TestUserRedirectView:
@@ -74,7 +77,9 @@ class TestUserRedirectView:
 
         view.request = request
 
-        assert view.get_redirect_url() == f"/pt-br/users/{user.username}/"
+        assert view.get_redirect_url() == reverse(
+            "users:detail", kwargs={"username": user.username}
+        )
 
 
 class TestUserDetailView:
