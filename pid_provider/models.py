@@ -19,7 +19,6 @@ from wagtail.contrib.settings.models import BaseGenericSetting, register_setting
 from wagtailautocomplete.edit_handlers import AutocompletePanel
 
 from collection.models import Collection
-from core.widgets import ReadOnlyPrettyJSONWidget
 from core.forms import CoreAdminModelForm
 from core.models import CommonControlField
 from core.utils.profiling_tools import (  # ajuste o import conforme sua estrutura
@@ -28,18 +27,19 @@ from core.utils.profiling_tools import (  # ajuste o import conforme sua estrutu
     profile_property,
     profile_staticmethod,
 )
+from core.widgets import ReadOnlyPrettyJSONWidget
 from pid_provider import choices, exceptions
 from pid_provider.multi_collection import (
     get_journal_pid_from_v2,
 )
 from pid_provider.query_params import (
-    zero_to_none,
     QueryBuilderPidProviderXML,
     fix_get_article_data,
     fix_get_data_to_compare,
     fix_xml_with_pre_data,
     get_best_match,
     select_record,
+    zero_to_none,
 )
 from tracker.models import UnexpectedEvent
 
@@ -109,7 +109,7 @@ def xml_directory_path(instance, filename):
 
 def xml_url_zipfile_path(instance, filename):
     """Mantido porque a migração histórica 0015 referencia este callback."""
-    url_hash = abs(hash(instance.url)) % (10 ** 8)
+    url_hash = abs(hash(instance.url)) % (10**8)
     return f"pid_provider/xmlurl/{url_hash}/{filename}"
 
 
@@ -128,7 +128,9 @@ class XMLVersion(CommonControlField):
     pid_provider_xml = models.ForeignKey(
         "PidProviderXML", null=True, blank=True, on_delete=models.SET_NULL
     )
-    file = models.FileField(upload_to=xml_directory_path, null=True, blank=True, max_length=300)
+    file = models.FileField(
+        upload_to=xml_directory_path, null=True, blank=True, max_length=300
+    )
     finger_print = models.CharField(max_length=64, null=True, blank=True)
 
     class Meta:
@@ -454,7 +456,9 @@ class CollectionPidV2(CommonControlField):
         unique_together = [("pid_provider_xml", "collection")]
         indexes = [
             models.Index(fields=["pid_v2"]),
-            models.Index(fields=["sps_pkg_name"], name="pid_provide_sps_pkg_8e5c4f_idx"),
+            models.Index(
+                fields=["sps_pkg_name"], name="pid_provide_sps_pkg_8e5c4f_idx"
+            ),
         ]
 
     def __str__(self):
@@ -497,8 +501,7 @@ class CollectionPidV2(CommonControlField):
         if not force_update:
             # sem nome ou com o pid v3 no lugar do nome do pacote
             items = items.filter(
-                Q(sps_pkg_name__isnull=True)
-                | Q(sps_pkg_name=F("pid_provider_xml__v3"))
+                Q(sps_pkg_name__isnull=True) | Q(sps_pkg_name=F("pid_provider_xml__v3"))
             )
         return items.order_by("id").values_list("id", flat=True)
 
@@ -614,7 +617,7 @@ class CollectionPidV2(CommonControlField):
             return obj
         except IntegrityError:
             return cls.get(pid_provider_xml, collection)
-    
+
     @classmethod
     @profile_classmethod
     def create_or_update(
@@ -634,7 +637,9 @@ class CollectionPidV2(CommonControlField):
         obj: registro (pid_provider_xml, collection) já obtido, se existe
         """
         # journal_acron é o do XML, que pode não o informar
-        if not (user and pid_provider_xml and collection and pid_v2 and current_version):
+        if not (
+            user and pid_provider_xml and collection and pid_v2 and current_version
+        ):
             raise ValueError(
                 f"CollectionPidV2.create_or_update requires user ({user}) and pid_provider_xml ({pid_provider_xml}) and collection ({collection}) and pid_v2 ({pid_v2}) and current_version ({current_version})"
             )
@@ -706,7 +711,9 @@ class CollectionPidV2(CommonControlField):
             "pid_v2": self.pid_v2,
             "journal_acron": self.journal_acron,
             "collection_acron": self.collection and self.collection.acron3,
-            "is_main": bool(self.collection and self.collection.is_national_journal_collection),
+            "is_main": bool(
+                self.collection and self.collection.is_national_journal_collection
+            ),
         }
 
 
@@ -783,7 +790,7 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
     z_collab = models.CharField(_("collab"), max_length=64, null=True, blank=True)
     z_links = models.CharField(_("links"), max_length=64, null=True, blank=True)
 
-    # NOTA: a partir de então body_fragment_fingerprint (hash 300 chars), não mais 
+    # NOTA: a partir de então body_fragment_fingerprint (hash 300 chars), não mais
     # z_partial_body (hash do primeiro parágrafo que apresentou muita ambiguidade).
     # Registros antigos mantêm o valor legado;
     # a query de match (article_data_query) compara com ambos os
@@ -805,9 +812,7 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
     collections = models.ManyToManyField(Collection, blank=True)
 
     # dados legíveis para facilitar a análise
-    readable_data = models.JSONField(
-        _("Readable data"), null=True, blank=True
-    )
+    readable_data = models.JSONField(_("Readable data"), null=True, blank=True)
 
     objects = PidProviderXMLManager()
 
@@ -969,15 +974,19 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
         # select_related("current_version") já vem do manager
         # documento pode ter somente a versão de uma coleção
         # (ver CollectionPidV2.get_current_version)
-        return cls.objects.filter(
-            (Q(available_since__isnull=True) | Q(available_since__lte=now))
-            & (Q(created__gte=from_date) | Q(updated__gte=from_date))
-            & (
-                Q(current_version__isnull=False)
-                | Q(collection_pids_v2__current_version__isnull=False)
-            ),
-            v3__isnull=False,
-        ).distinct().iterator()
+        return (
+            cls.objects.filter(
+                (Q(available_since__isnull=True) | Q(available_since__lte=now))
+                & (Q(created__gte=from_date) | Q(updated__gte=from_date))
+                & (
+                    Q(current_version__isnull=False)
+                    | Q(collection_pids_v2__current_version__isnull=False)
+                ),
+                v3__isnull=False,
+            )
+            .distinct()
+            .iterator()
+        )
 
     @property
     def created_updated(self):
@@ -986,8 +995,7 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
     @property
     def collection_pids_v2_data(self):
         return [
-            item.data
-            for item in self.collection_pids_v2.select_related("collection")
+            item.data for item in self.collection_pids_v2.select_related("collection")
         ]
 
     @property
@@ -998,9 +1006,7 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
         """
         items = [self.v2]
         if self.pk:
-            items.extend(
-                self.collection_pids_v2.values_list("pid_v2", flat=True)
-            )
+            items.extend(self.collection_pids_v2.values_list("pid_v2", flat=True))
         return list(dict.fromkeys(item for item in items if item))
 
     @property
@@ -1049,7 +1055,11 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
         """
         try:
             # select_related("current_version") já vem do manager
-            return cls.objects.get(v3=v3).get_current_version(collection, collection_acron).xml_with_pre
+            return (
+                cls.objects.get(v3=v3)
+                .get_current_version(collection, collection_acron)
+                .xml_with_pre
+            )
         except cls.DoesNotExist:
             return None
         except Exception:
@@ -1124,12 +1134,14 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
             # article_titles, body_fragment, surnames pode ser insuficiente
             # lista, pois o documento pode ter pid v2 diferente em cada coleção
             data["pid_v2"] = self.pid_v2_list or None
-        data.update({
-            "z_surnames": self.z_surnames,
-            "z_collab": self.z_collab,
-            "z_links": self.z_links,
-            "body_fragment_fingerprint": self.z_partial_body,
-        })
+        data.update(
+            {
+                "z_surnames": self.z_surnames,
+                "z_collab": self.z_collab,
+                "z_links": self.z_links,
+                "body_fragment_fingerprint": self.z_partial_body,
+            }
+        )
         return data
 
     @classmethod
@@ -1322,15 +1334,19 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
             event_status = event_status or "error"
             exc_type, exc_value, exc_traceback = sys.exc_info()
             error_type = str(type(exc))
-            response.update({
-                "error_msg": str(exc),
-                "error_type": error_type,
-                "traceback": traceback.format_exc()
-            })
+            response.update(
+                {
+                    "error_msg": str(exc),
+                    "error_type": error_type,
+                    "traceback": traceback.format_exc(),
+                }
+            )
         finally:
             response["event_status"] = event_status
             select_record_response = select_record_response or {}
-            select_records = select_record_response.get("matched_items") or select_record_response.get("unmatched_items")
+            select_records = select_record_response.get(
+                "matched_items"
+            ) or select_record_response.get("unmatched_items")
             # consulta a configuração somente se o evento não exige gravação
             if (
                 error_type
@@ -1405,7 +1421,7 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
                 if not auto_solve_pid_conflict:
                     # rejeita o uso deste pid
                     raise
-                # ignora 
+                # ignora
         # XML PID não fornecido, ou igual ao registrado
         # ou em conflito sem exceção
         # retorna o PID registrado ou gera um novo.
@@ -1433,7 +1449,7 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
             registered = cls()
             registered.creator = user
             registered_changed = None
- 
+
         registered.proc_status = choices.PPXML_STATUS_TODO
         registered._add_dates(xml_adapter, origin_date, available_since)
         registered._add_data(xml_adapter, registered_in_core, readable_data)
@@ -1507,13 +1523,10 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
         if not self.collections.filter(id=collection.id).exists():
             reasons.append("missing_xml_collection")
 
-        item = (
-            self.collection_pids_v2.filter(
-                collection=collection,
-                current_version__isnull=False,
-            )
-            .first()
-        )
+        item = self.collection_pids_v2.filter(
+            collection=collection,
+            current_version__isnull=False,
+        ).first()
         if item and xml_with_pre.v2 and item.pid_v2 != xml_with_pre.v2:
             reasons.append("collection_pid_v2_differs")
 
@@ -1714,8 +1727,8 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
             "journal-issue-article-strict",
             list(
                 selected_journal.filter(
-                    qbuilder.get_article_data_query(issue=True, flexible=False) |
-                    qbuilder.get_article_data_query(issue=False, flexible=False)
+                    qbuilder.get_article_data_query(issue=True, flexible=False)
+                    | qbuilder.get_article_data_query(issue=False, flexible=False)
                 )
             ),
         )
@@ -1725,8 +1738,8 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
             "journal-issue-article-flexible",
             list(
                 selected_journal.filter(
-                    qbuilder.get_article_data_query(issue=True, flexible=True) |
-                    qbuilder.get_article_data_query(issue=False, flexible=True)
+                    qbuilder.get_article_data_query(issue=True, flexible=True)
+                    | qbuilder.get_article_data_query(issue=False, flexible=True)
                 )
             ),
         )
@@ -1752,7 +1765,9 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
         if not registered:
             raise PidProviderXMLPidV3ConflictError(
                 _("{} do not belong to {}. Result: {}").format(
-                    xml_pid_v3, xml_adapter_data_to_compare, result,
+                    xml_pid_v3,
+                    xml_adapter_data_to_compare,
+                    result,
                 )
             )
         return registered
@@ -1811,9 +1826,7 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
         self.pub_year = xml_adapter.pub_year or xml_adapter.article_pub_year
 
     @profile_method
-    def _add_current_version(
-        self, xml_with_pre, user, delete=False
-    ):
+    def _add_current_version(self, xml_with_pre, user, delete=False):
         """
         Registra a versão do XML
 
@@ -1966,10 +1979,9 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
                 if not registered:
                     raise cls.DoesNotExist
             except cls.DoesNotExist as exc:
-                response.update({
-                    "filename": xml_with_pre.filename,
-                    "registered": False
-                })
+                response.update(
+                    {"filename": xml_with_pre.filename, "registered": False}
+                )
                 return response
             except cls.MultipleObjectsReturned as exc:
                 response["select_record_response"] = select_record_response
@@ -1988,9 +2000,7 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
             # pid v2 do XML de entrada (como em register), completado com o
             # registrado quando ausente (ver complete_missing_xml_pids)
             collection_acron = xml_with_pre.collection
-            response["v2"] = xml_with_pre.v2 or registered.get_pid_v2(
-                collection_acron
-            )
+            response["v2"] = xml_with_pre.v2 or registered.get_pid_v2(collection_acron)
             response["is_equal"] = registered.is_equal_to(
                 xml_with_pre, collection_acron
             )
@@ -2013,13 +2023,15 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
             return response
         except Exception as e:
             exc_type, exc_value, exc_traceback = sys.exc_info()
-            response.update({
-                "error_msg": str(e),
-                "error_type": str(type(e)),
-                "traceback": traceback.format_exc()
-            })
+            response.update(
+                {
+                    "error_msg": str(e),
+                    "error_type": str(type(e)),
+                    "traceback": traceback.format_exc(),
+                }
+            )
             return response
-    
+
     @classmethod
     def get_by_pid_v3(cls, pid_v3, partial_pid_v2=None, pid_v2=None):
         params = {}
@@ -2437,7 +2449,7 @@ class PidProviderXMLRegistration(CommonControlField):
     pkg_name = models.CharField(
         _("Package name"), max_length=100, null=True, blank=True
     )
-    event_status = models.CharField( 
+    event_status = models.CharField(
         _("Event status"),
         max_length=15,
         null=True,
@@ -2484,8 +2496,9 @@ class PidProviderXMLRegistration(CommonControlField):
         return data
 
     @classmethod
-    def record(cls, user, event_status, pid_provider_xml=None, pkg_name=None,
-            detail=None):
+    def record(
+        cls, user, event_status, pid_provider_xml=None, pkg_name=None, detail=None
+    ):
         try:
             obj = cls()
             obj.creator = user

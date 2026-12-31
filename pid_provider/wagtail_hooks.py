@@ -183,6 +183,7 @@ class XMLVersionViewSet(CommonControlFieldViewSet):
         "available_since",
     )
 
+
 class PidProviderXMLRegistrationViewSet(CommonControlFieldViewSet):
     model = PidProviderXMLRegistration
     icon = "doc-empty-inverse"
