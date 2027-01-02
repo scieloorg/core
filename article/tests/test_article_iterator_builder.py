@@ -1140,9 +1140,10 @@ class TestHarvestCheckpoint(unittest.TestCase):
             f"{self.HARVESTER_PATH}.fetch_data",
             side_effect=[
                 Exception("timeout"),
-                {"pages": 3, "documents": [
-                    self.opac_item("c1", "2024-01-03T00:00:00.000000")
-                ]},
+                {
+                    "pages": 3,
+                    "documents": [self.opac_item("c1", "2024-01-03T00:00:00.000000")],
+                },
                 Exception("timeout"),
             ],
         ) as mock_fetch:
@@ -1163,15 +1164,17 @@ class TestHarvestCheckpoint(unittest.TestCase):
 
         # para depois da última página, antes de buscar de novo a que falhou
         first = OPACHarvester(
-            "https://www.scielo.br", "scl",
+            "https://www.scielo.br",
+            "scl",
             should_stop=MagicMock(side_effect=[False, False, True]),
         )
         with patch(
             f"{self.HARVESTER_PATH}.fetch_data",
             side_effect=[
-                {"pages": 2, "documents": [
-                    self.opac_item("a1", "2024-01-01T00:00:00.000000")
-                ]},
+                {
+                    "pages": 2,
+                    "documents": [self.opac_item("a1", "2024-01-01T00:00:00.000000")],
+                },
                 Exception("timeout"),
             ],
         ):
@@ -1184,9 +1187,12 @@ class TestHarvestCheckpoint(unittest.TestCase):
         resumed.resume(state)
         with patch(
             f"{self.HARVESTER_PATH}.fetch_data",
-            side_effect=[{"pages": 2, "documents": [
-                self.opac_item("b1", "2024-01-02T00:00:00.000000")
-            ]}],
+            side_effect=[
+                {
+                    "pages": 2,
+                    "documents": [self.opac_item("b1", "2024-01-02T00:00:00.000000")],
+                }
+            ],
         ) as mock_fetch:
             documents = list(resumed.harvest_documents())
         self.assertEqual([d["pid_v3"] for d in documents], ["b1"])
@@ -1201,9 +1207,10 @@ class TestHarvestCheckpoint(unittest.TestCase):
         with patch(
             f"{self.HARVESTER_PATH}.fetch_data",
             side_effect=[
-                {"pages": 2, "documents": [
-                    self.opac_item("a1", "2024-01-01T00:00:00.000000")
-                ]},
+                {
+                    "pages": 2,
+                    "documents": [self.opac_item("a1", "2024-01-01T00:00:00.000000")],
+                },
                 SoftTimeLimitExceeded(),
             ],
         ):
