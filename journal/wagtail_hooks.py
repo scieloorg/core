@@ -5,8 +5,8 @@ from django.http import HttpResponseRedirect, JsonResponse
 from django.urls import path
 from django.utils.translation import gettext_lazy as _
 from wagtail import hooks
-from wagtail.admin.panels import FieldPanel
 from wagtail.admin import widgets as wagtailadmin_widgets
+from wagtail.admin.panels import FieldPanel
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import (
     CreateView,
@@ -22,9 +22,9 @@ from collection.filters import (
 )
 from config.menu import get_menu_order
 from core.viewsets import (
+    ClassicWebsitePageHTMLViewSet,
     CommonControlFieldCreateView,
     CommonControlFieldEditView,
-    ClassicWebsitePageHTMLViewSet,
     CommonControlFieldViewSet,
     LegacyRecordSnippetViewSet,
 )
@@ -303,6 +303,7 @@ class JournalAdminOnlySnippetViewSet(FilteredJournalQuerysetMixin, SnippetViewSe
     ViewSet for admin-only journal tabs (Legacy Compatibility and Notes).
     Only accessible to superusers.
     """
+
     model = JournalProxyAdminOnly
     inspect_view_enabled = True
     menu_label = _("Journals (Admin Only)")
@@ -402,11 +403,15 @@ class SciELOJournalAdminViewSet(
         )
         return JsonResponse(
             {
-                "issn_scielo": models.SciELOJournal.get_issn_scielo_from_journal(journal),
+                "issn_scielo": models.SciELOJournal.get_issn_scielo_from_journal(
+                    journal
+                ),
                 "suggested_acron": suggested,
-                "message": _("Acronym {} is already used in this collection.").format(acron)
-                if exists
-                else "",
+                "message": (
+                    _("Acronym {} is already used in this collection.").format(acron)
+                    if exists
+                    else ""
+                ),
             }
         )
 
@@ -416,7 +421,15 @@ class AMJournalAdmin(CollectionFilterViewSetMixin, LegacyRecordSnippetViewSet):
     menu_label = _("AM Journal")
     menu_icon = "folder"
     menu_order = get_menu_order("amjournal")
-    list_display = ("pid", "collection", "processing_date", "status", "allow_import_from_am", "allow_export_to_am", "updated")
+    list_display = (
+        "pid",
+        "collection",
+        "processing_date",
+        "status",
+        "allow_import_from_am",
+        "allow_export_to_am",
+        "updated",
+    )
     list_filter = ("collection", "status", "allow_import_from_am", "allow_export_to_am")
     search_fields = ("pid",)
 
@@ -540,9 +553,7 @@ class CrossmarkPolicyAdmin(SnippetViewSet):
                 journal__scielojournal__collection__in=user.collection_ids
             ).distinct()
         elif user.has_journal_permission and user.journal_ids:
-            return qs.filter(
-                journal__id__in=user.journal_ids
-            ).distinct()
+            return qs.filter(journal__id__in=user.journal_ids).distinct()
         return qs.none()
 
 
