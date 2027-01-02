@@ -70,12 +70,9 @@ def filter_articles(
 
 def subjects():
     """Áreas temáticas atribuídas a algum periódico."""
-    return (
-        Subject.objects.filter(
-            Exists(Journal.subject.through.objects.filter(subject_id=OuterRef("pk")))
-        )
-        .order_by("value", "code")
-    )
+    return Subject.objects.filter(
+        Exists(Journal.subject.through.objects.filter(subject_id=OuterRef("pk")))
+    ).order_by("value", "code")
 
 
 def journals_for(collection=None, subject=None):
@@ -123,7 +120,7 @@ def percent(value, total):
     return round(value * 100 / total, 2) if total else 0
 
 
-def _make_row(year, counts, columns):
+def make_row(year, counts, columns):
     total = sum(counts.values())
     return {
         "year": year,
@@ -170,7 +167,7 @@ def build_report(queryset, group_by=GROUP_BY_ISSUE_YEAR):
     years = sorted((year for year in by_year if year), reverse=True)
     if None in by_year:
         years.append(None)
-    rows = [_make_row(year, by_year[year], columns) for year in years]
+    rows = [make_row(year, by_year[year], columns) for year in years]
 
     all_counts = {}
     for counts in by_year.values():
@@ -180,5 +177,5 @@ def build_report(queryset, group_by=GROUP_BY_ISSUE_YEAR):
     return {
         "columns": columns,
         "rows": rows,
-        "totals": _make_row(None, all_counts, columns),
+        "totals": make_row(None, all_counts, columns),
     }

@@ -1,0 +1,95 @@
+{% extends "wagtailadmin/generic/base.html" %}
+{% load i18n %}
+
+{% block extra_css %}
+    {{ block.super }}
+    <style>
+        .record-report-filters {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-end;
+            gap: 1rem;
+            margin: 1rem 0 1.5rem;
+        }
+        .record-report-filters label {
+            display: block;
+            margin-bottom: 0.35rem;
+        }
+        .record-report-filters input[type="text"] {
+            width: 8rem;
+        }
+        .record-report-table {
+            overflow-x: auto;
+        }
+        .record-report-table th,
+        .record-report-table td {
+            padding: 0.5rem 0.75rem;
+            text-align: right;
+            white-space: nowrap;
+        }
+        .record-report-table th[colspan] {
+            text-align: center;
+        }
+        .record-report-table .group {
+            text-align: left;
+        }
+        .record-report-table .total {
+            font-weight: 700;
+        }
+    </style>
+{% endblock %}
+
+{% block main_content %}
+    <p>{{ description }}</p>
+    <p>{% translate "The publication year is that of the online publication or, when it is missing, that of the issue." %}</p>
+
+    <form method="get" class="record-report-filters">
+        {% for field in form %}
+            <div>
+                {{ field.label_tag }}
+                {{ field }}
+                {% for error in field.errors %}
+                    <p class="error-message" role="alert">{{ error }}</p>
+                {% endfor %}
+            </div>
+        {% endfor %}
+        <button type="submit" class="button">{% translate "Filter" %}</button>
+        <a class="button button-secondary" href="?">{% translate "Clear" context "filters" %}</a>
+        {% if report.rows %}
+            <a class="button button-secondary" href="?{% if query_string %}{{ query_string }}&amp;{% endif %}format=csv">{% translate "Download CSV" %}</a>
+        {% endif %}
+    </form>
+
+    {% if report.rows %}
+        <div class="record-report-table">
+            <table class="listing">
+                <thead>
+                    <tr>
+                        {% if show_collection %}<th class="group" rowspan="2">{% translate "Collection" %}</th>{% endif %}
+                        {% if show_year %}<th class="group" rowspan="2">{% translate "Year" %}</th>{% endif %}
+                        {% block column_headers %}{% endblock %}
+                    </tr>
+                    <tr>{% block column_subheaders %}{% endblock %}</tr>
+                </thead>
+                <tbody>
+                    {% for row in report.rows %}
+                        <tr>
+                            {% if show_collection %}<td class="group">{{ row.collection|default:_("No collection") }}</td>{% endif %}
+                            {% if show_year %}<td class="group">{{ row.year|default:_("No year") }}</td>{% endif %}
+                            {% include cells_template %}
+                        </tr>
+                    {% endfor %}
+                    <tr class="total">
+                        <td class="group"{% if show_collection and show_year %} colspan="2"{% endif %}>{% translate "Total" %}</td>
+                        {% include cells_template with row=report.totals %}
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        {% if show_collection %}
+            <p>{% translate "A record that belongs to more than one collection is counted in each of them, but only once in the total." %}</p>
+        {% endif %}
+    {% elif report %}
+        <p>{% translate "We found no records for these filters. Try another collection or a wider range of years." %}</p>
+    {% endif %}
+{% endblock %}

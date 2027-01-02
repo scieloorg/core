@@ -1,0 +1,4 @@
+{% for cell in row.cells %}
+    <td>{{ cell.count }}</td>
+    {% if cell.difference is not None %}<td>{% if cell.difference > 0 %}+{% endif %}{{ cell.difference }}</td>{% endif %}
+{% endfor %}
