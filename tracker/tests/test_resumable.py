@@ -7,7 +7,6 @@ from unittest.mock import MagicMock
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.test import SimpleTestCase, TestCase, override_settings
-
 from kombu.exceptions import OperationalError
 
 from tracker import choices as tracker_choices
@@ -21,8 +20,7 @@ from tracker.execution.resumable import (
 from tracker.models import TaskTracker
 
 
-def fake_run(journal_acron_list=None, checkpoint=None, parent_execution_id=None):
-    ...
+def fake_run(journal_acron_list=None, checkpoint=None, parent_execution_id=None): ...
 
 
 class FakeSource:
@@ -82,7 +80,9 @@ class ResumptionTest(SimpleTestCase):
         self.assertEqual(resumption.checkpoint()["pending"], [3, 4])
 
     def test_budget_is_below_the_soft_time_limit(self):
-        with self.settings(RESUMABLE_TASK_TIME_BUDGET=5000, RESUMABLE_TASK_SOFT_TIME_LIMIT=1000):
+        with self.settings(
+            RESUMABLE_TASK_TIME_BUDGET=5000, RESUMABLE_TASK_SOFT_TIME_LIMIT=1000
+        ):
             clock = FakeClock()
             resumption, _, _ = _resumption(clock=clock)
             self.assertEqual(resumption.deadline, 900)
@@ -97,7 +97,9 @@ class ResumptionTest(SimpleTestCase):
         self.assertEqual(resumption.done, 1)
 
     def test_resuming_uses_the_pending_items_of_the_checkpoint(self):
-        resumption, _, _ = _resumption(checkpoint={"pending": [7, 8], "started_at": "x"})
+        resumption, _, _ = _resumption(
+            checkpoint={"pending": [7, 8], "started_at": "x"}
+        )
         self.assertTrue(resumption.resuming)
         self.assertEqual(list(resumption.each("pending")), [7, 8])
         self.assertEqual(resumption.checkpoint(), {"started_at": "x"})
@@ -269,13 +271,17 @@ class ResumptionOtherLoopsTest(SimpleTestCase):
             with resumption.running():
                 raise ValueError("no")
         task_exec.finish.assert_called_once()
-        self.assertIsInstance(task_exec.finish.call_args.kwargs["exception"], ValueError)
+        self.assertIsInstance(
+            task_exec.finish.call_args.kwargs["exception"], ValueError
+        )
 
     def test_running_does_not_reraise_by_default(self):
         resumption, task_exec, task = _resumption()
         with resumption.running():
             raise ValueError("no")
-        self.assertIsInstance(task_exec.finish.call_args.kwargs["exception"], ValueError)
+        self.assertIsInstance(
+            task_exec.finish.call_args.kwargs["exception"], ValueError
+        )
 
     def test_refused_continuation_is_reraised_once_when_asked(self):
         clock = FakeClock()
