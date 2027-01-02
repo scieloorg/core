@@ -21,12 +21,8 @@ User = get_user_model()
 class VisualElementTotalsQueryTest(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="report-user", password="x")
-        self.collection_scl = Collection.objects.create(
-            acron3="scl", creator=self.user
-        )
-        self.collection_arg = Collection.objects.create(
-            acron3="arg", creator=self.user
-        )
+        self.collection_scl = Collection.objects.create(acron3="scl", creator=self.user)
+        self.collection_arg = Collection.objects.create(acron3="arg", creator=self.user)
         self.area_health = ThematicArea.objects.create(
             level0="Health", creator=self.user
         )
@@ -130,7 +126,9 @@ class VisualElementTotalsQueryTest(TestCase):
     def test_spreadsheet_columns_and_concatenated_thematic_areas(self):
         article_ids = list(filtered_article_ids())
         columns, rows = spreadsheet_rows(article_ids)
-        self.assertEqual(columns[:4], ("collection", "thematic_area", "journal", "year"))
+        self.assertEqual(
+            columns[:4], ("collection", "thematic_area", "journal", "year")
+        )
         fig_columns = [
             column
             for column in columns
