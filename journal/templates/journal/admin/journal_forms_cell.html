@@ -1,0 +1,7 @@
+<td class="{% if column.classname %}{{ column.classname }}{% endif %}">
+    <div class="journal-forms">
+        {% for form in forms %}
+            <a class="button button-small button-secondary" href="{{ form.url }}">{{ form.label }}</a>
+        {% endfor %}
+    </div>
+</td>

@@ -1,0 +1,12 @@
+{% load i18n wagtailadmin_tags %}
+
+{% help_block status="info" %}{% trans "Read only. Use it as a reference to fill in the records." %}{% endhelp_block %}
+{% for page in pages %}
+    <details class="website-section"{% if forloop.first %} open{% endif %}>
+        <summary>{{ page.record.scielo_journal.collection }} – {{ page.record.get_language_display }} – {% trans "Collected on" %} {{ page.record.fetched_at|date:"SHORT_DATE_FORMAT" }}</summary>
+        <p><a href="{{ page.record.source_url }}" target="_blank" rel="noreferrer">{{ page.record.source_url }}</a></p>
+        <iframe sandbox="" title="{{ page.record }}" srcdoc="{{ page.preview|force_escape }}"></iframe>
+    </details>
+{% empty %}
+    <p>{% trans "No page was collected from the classic website." %}</p>
+{% endfor %}

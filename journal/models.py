@@ -1,15 +1,17 @@
 import csv
+import hashlib
 import logging
 import os
 import re
 import unicodedata
 from datetime import datetime
 
+import nh3
 from django.contrib.auth import get_user_model
 from django.core.validators import RegexValidator
-from django.forms import TextInput
 from django.db import IntegrityError, models
 from django.db.models import Exists, OuterRef, Prefetch, Q
+from django.forms import TextInput
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 from modelcluster.fields import ParentalKey
@@ -17,25 +19,25 @@ from modelcluster.models import ClusterableModel
 from wagtail.admin.panels import FieldPanel, InlinePanel, ObjectList, TabbedInterface
 from wagtail.fields import RichTextField
 from wagtail.models import Orderable
-from wagtailautocomplete.edit_handlers import AutocompletePanel
 from wagtail.models.sites import Site
+from wagtailautocomplete.edit_handlers import AutocompletePanel
 
 from collection.models import Collection
-from core.choices import MONTHS, LICENSE_TYPES
+from core.choices import LICENSE_TYPES, MONTHS
 from core.exceptions import LegacyKeysExportNotAllowedError, LegacyKeysNotFoundError
 from core.forms import CoreAdminModelForm
 from core.models import (
     BaseExporter,
     BaseLegacyRecord,
+    CharFieldLangMixin,
     CommonControlField,
     FileWithLang,
     Language,
     License,
+    RawOrganizationMixin,
     RichTextWithLanguage,
     SocialNetwork,
     TextWithLang,
-    CharFieldLangMixin,
-    RawOrganizationMixin,
 )
 from core.utils import date_utils
 from core.utils.thread_context import get_current_collections, get_current_user
@@ -75,8 +77,8 @@ from organization.dynamic_models import (
 )
 from organization.models import HELP_TEXT_ORGANIZATION, Organization
 from thematic_areas.models import ThematicArea
-from vocabulary.models import Vocabulary
 from tracker.models import UnexpectedEvent
+from vocabulary.models import Vocabulary
 
 HELP_TEXT_INSTITUTION = _(
     "Institution data originally provided. This field is for reference only."
@@ -640,9 +642,7 @@ class Journal(CommonControlField, ClusterableModel):
         AutocompletePanel("indexed_at"),
         AutocompletePanel("additional_indexed_at"),
         AutocompletePanel("vocabulary"),
-        InlinePanel(
-            "title_in_database", label=_("Title in Database")
-        ),
+        InlinePanel("title_in_database", label=_("Title in Database")),
     ]
 
     panels_institutions = [
@@ -663,9 +663,7 @@ class Journal(CommonControlField, ClusterableModel):
         InlinePanel("journal_email", label=_("Contact e-mail")),
         FieldPanel("logo", heading=_("Logo")),
         # FieldPanel("journal_url"),
-        InlinePanel(
-            "related_journal_urls", label=_("Journal Urls")
-        ),
+        InlinePanel("related_journal_urls", label=_("Journal Urls")),
         FieldPanel("submission_online_url"),
         FieldPanel("main_collection"),
         InlinePanel("social_networks", label=_("Social Network")),
@@ -677,9 +675,7 @@ class Journal(CommonControlField, ClusterableModel):
     panels_open_science = [
         FieldPanel("open_access"),
         FieldPanel("url_oa"),
-        InlinePanel(
-            "open_science_form_files", label=_("Open Science accordance form")
-        ),
+        InlinePanel("open_science_form_files", label=_("Open Science accordance form")),
         FieldPanel("journal_use_license"),
         InlinePanel("open_access_text", label=_("Open Access")),
         InlinePanel("open_data", label=_("Open data")),
@@ -712,6 +708,22 @@ class Journal(CommonControlField, ClusterableModel):
         FieldPanel("acronym_letters"),
     ]
 
+    # Campos que não ficam visíveis para a equipe editorial / editores
+    panels_policy_and_instructions = [
+        AutocompletePanel("digital_pa"),
+        InlinePanel("editorial_policy", label=_("Editorial Policy")),
+        InlinePanel("preparing_manuscript", label=_("Preparing Manuscript")),
+        InlinePanel(
+            "supp_docs_submission",
+            label=_("Supplementary Documents Required for Submission"),
+        ),
+        InlinePanel("acknowledgements", label=_("Acknowledgements")),
+        FieldPanel("author_name"),
+        FieldPanel("manuscript_length"),
+        AutocompletePanel("text_language"),
+        AutocompletePanel("abstract_language"),
+    ]
+
     edit_handler = TabbedInterface(
         [
             ObjectList(panels_titles, heading=_("Title")),
@@ -719,6 +731,10 @@ class Journal(CommonControlField, ClusterableModel):
             ObjectList(panels_website, heading=_("Website")),
             ObjectList(panels_scope_and_about, heading=_("Focus and Scope")),
             ObjectList(panels_open_science, heading=_("Open Science")),
+            ObjectList(
+                panels_policy_and_instructions,
+                heading=_("Policies and Instructions for Authors"),
+            ),
         ]
     )
 
@@ -1011,15 +1027,18 @@ class Journal(CommonControlField, ClusterableModel):
     @property
     def collection_acrons(self):
         return "|".join(
-            self.scielojournal_set.select_related("collection")
-            .values_list("collection__acron3", flat=True)
+            self.scielojournal_set.select_related("collection").values_list(
+                "collection__acron3", flat=True
+            )
         )
 
     @classmethod
     def get_ids(cls, collection_acron_list=None, journal_acron_list=None):
-        return cls.select_items(
-            collection_acron_list, journal_acron_list
-        ).values_list("id", flat=True).distinct()
+        return (
+            cls.select_items(collection_acron_list, journal_acron_list)
+            .values_list("id", flat=True)
+            .distinct()
+        )
 
     def select_collections(self, collection_acron_list=None, is_active=None):
         params = {}
@@ -1027,10 +1046,14 @@ class Journal(CommonControlField, ClusterableModel):
             params["collection__is_active"] = is_active
         if collection_acron_list:
             params["collection__acron3__in"] = collection_acron_list
-        for item in self.scielojournal_set.select_related("collection").filter(**params):
+        for item in self.scielojournal_set.select_related("collection").filter(
+            **params
+        ):
             yield item.collection
 
-    def get_legacy_keys(self, collection_acron_list=None, is_active=None, allow_export_to_am=None):
+    def get_legacy_keys(
+        self, collection_acron_list=None, is_active=None, allow_export_to_am=None
+    ):
         """
         Retorna legacy_keys de SciELOJournal, um por coleção.
 
@@ -1048,9 +1071,11 @@ class Journal(CommonControlField, ClusterableModel):
             params["collection__acron3__in"] = collection_acron_list
         if is_active:
             params["collection__is_active"] = bool(is_active)
-        items = self.scielojournal_set.select_related("collection").filter(
-            **params
-        ).exclude(collection__isnull=True)
+        items = (
+            self.scielojournal_set.select_related("collection")
+            .filter(**params)
+            .exclude(collection__isnull=True)
+        )
         if not items.exists():
             raise LegacyKeysNotFoundError(self, collection_acron_list, is_active)
         if allow_export_to_am is not None:
@@ -1282,7 +1307,10 @@ class Journal(CommonControlField, ClusterableModel):
 
 class FileOpenScience(Orderable, FileWithLang, CommonControlField):
     journal = ParentalKey(
-        Journal, on_delete=models.SET_NULL, related_name="open_science_form_files", null=True
+        Journal,
+        on_delete=models.SET_NULL,
+        related_name="open_science_form_files",
+        null=True,
     )
     file = models.ForeignKey(
         "wagtaildocs.Document",
@@ -1401,7 +1429,9 @@ class OwnerHistory(Orderable, ClusterableModel, RawOrganizationMixin, BaseHistor
         return OrgLevelOwner
 
 
-class PublisherHistory(Orderable, ClusterableModel, RawOrganizationMixin, BaseHistoryItem):
+class PublisherHistory(
+    Orderable, ClusterableModel, RawOrganizationMixin, BaseHistoryItem
+):
     journal = ParentalKey(
         Journal, on_delete=models.SET_NULL, related_name="publisher_history", null=True
     )
@@ -1429,7 +1459,9 @@ class PublisherHistory(Orderable, ClusterableModel, RawOrganizationMixin, BaseHi
         return OrgLevelPublisher
 
 
-class SponsorHistory(Orderable, ClusterableModel, RawOrganizationMixin, BaseHistoryItem):
+class SponsorHistory(
+    Orderable, ClusterableModel, RawOrganizationMixin, BaseHistoryItem
+):
     journal = ParentalKey(
         Journal, on_delete=models.SET_NULL, null=True, related_name="sponsor_history"
     )
@@ -1457,7 +1489,9 @@ class SponsorHistory(Orderable, ClusterableModel, RawOrganizationMixin, BaseHist
         return OrgLevelSponsor
 
 
-class CopyrightHolderHistory(Orderable, ClusterableModel, RawOrganizationMixin, BaseHistoryItem):
+class CopyrightHolderHistory(
+    Orderable, ClusterableModel, RawOrganizationMixin, BaseHistoryItem
+):
     journal = ParentalKey(
         Journal,
         on_delete=models.SET_NULL,
@@ -1599,9 +1633,11 @@ class Copyright(Orderable, RichTextWithLanguage, CommonControlField):
     rich_text = RichTextField(
         null=True,
         blank=True,
-        help_text=_("""Describe the policy used by the journal on copyright issues.
+        help_text=_(
+            """Describe the policy used by the journal on copyright issues.
             We recommend that this section be in accordance with the recommendations of the SciELO criteria,
-            item 5.2.10.1.2. - Copyright"""),
+            item 5.2.10.1.2. - Copyright"""
+        ),
     )
     journal = ParentalKey(
         Journal, on_delete=models.SET_NULL, related_name="copyright", null=True
@@ -1679,6 +1715,7 @@ class CrossmarkPolicy(Orderable, RichTextWithLanguage, CommonControlField):
     Update Policy (Crossmark) - policies for correction, retraction, withdrawal
     and other update types registered with Crossmark.
     """
+
     doi = models.CharField(
         max_length=255,
         null=True,
@@ -1687,9 +1724,7 @@ class CrossmarkPolicy(Orderable, RichTextWithLanguage, CommonControlField):
     is_active = models.BooleanField(
         verbose_name=_("Crossmark DOI is active"),
         default=False,
-        help_text=_(
-            "Indicates whether the crossmark policy DOI page is active"
-        ),
+        help_text=_("Indicates whether the crossmark policy DOI page is active"),
     )
     url = models.URLField(
         _("Policy URL"),
@@ -1838,12 +1873,14 @@ class AuthorsContributions(Orderable, RichTextWithLanguage, CommonControlField):
         null=True,
         blank=True,
         help_text=mark_safe(
-            _("""Description of how authors contributions should be specified.
+            _(
+                """Description of how authors contributions should be specified.
         Does it use any taxonomy? If yes, which one?
         Does the article text explicitly state the authors contributions?
         Preferably, use the CREDiT taxonomy structure: <a target='_blank'
             href='https://casrai.org/credit/'>https://casrai.org/credit/</a>
-        """)
+        """
+            )
         ),
     )
 
@@ -2152,6 +2189,20 @@ class SciELOJournal(CommonControlField, ClusterableModel, SocialNetwork):
     status = models.CharField(
         _("Status"), max_length=12, choices=choices.STATUS, null=True, blank=True
     )
+    show_structured_editorial_board = models.BooleanField(
+        _("Show the member records on the website"),
+        default=False,
+        help_text=_(
+            "If unchecked, the website shows the page collected from the classic website"
+        ),
+    )
+    show_structured_author_instructions = models.BooleanField(
+        _("Show the instructions by topic on the website"),
+        default=False,
+        help_text=_(
+            "If unchecked, the website shows the page collected from the classic website"
+        ),
+    )
 
     base_form_class = SciELOJournalModelForm
 
@@ -2385,23 +2436,17 @@ class JournalParallelTitle(TextWithLang):
         """
         try:
             return cls.objects.get(
-                official_journal=official_journal,
-                text=text,
-                language=language
+                official_journal=official_journal, text=text, language=language
             )
         except cls.MultipleObjectsReturned:
             # Se houver múltiplos objetos, pega o primeiro e remove os duplicados
             obj = cls.objects.filter(
-                official_journal=official_journal,
-                text=text,
-                language=language
+                official_journal=official_journal, text=text, language=language
             ).first()
 
             # Remove os duplicados
             cls.objects.filter(
-                official_journal=official_journal,
-                text=text,
-                language=language
+                official_journal=official_journal, text=text, language=language
             ).exclude(id=obj.id).delete()
 
             return obj
@@ -2422,16 +2467,10 @@ class JournalParallelTitle(TextWithLang):
         """
         # Remove duplicados existentes
         cls.objects.filter(
-            official_journal=official_journal,
-            text=text,
-            language=language
+            official_journal=official_journal, text=text, language=language
         ).delete()
 
-        obj = cls(
-            official_journal=official_journal,
-            text=text,
-            language=language
-        )
+        obj = cls(official_journal=official_journal, text=text, language=language)
         if user:
             obj.creator = user
         obj.save()
@@ -2453,7 +2492,9 @@ class JournalParallelTitle(TextWithLang):
         """
         try:
             # Tenta recuperar objeto existente
-            obj = cls.get(official_journal=official_journal, text=text, language=language)
+            obj = cls.get(
+                official_journal=official_journal, text=text, language=language
+            )
 
             # Atualiza campos se necessário
             if user and not obj.creator:
@@ -2469,7 +2510,7 @@ class JournalParallelTitle(TextWithLang):
                 official_journal=official_journal,
                 text=text,
                 language=language,
-                user=user
+                user=user,
             )
 
 
@@ -3319,6 +3360,7 @@ class ArtificialIntelligence(Orderable, RichTextWithLanguage, CommonControlField
     """
     Artificial Intelligence Policy
     """
+
     rich_text = RichTextField(
         null=True,
         blank=True,
@@ -3327,7 +3369,10 @@ class ArtificialIntelligence(Orderable, RichTextWithLanguage, CommonControlField
         ),
     )
     journal = ParentalKey(
-        Journal, on_delete=models.SET_NULL, related_name="artificial_intelligence", null=True
+        Journal,
+        on_delete=models.SET_NULL,
+        related_name="artificial_intelligence",
+        null=True,
     )
 
 
@@ -3569,3 +3614,149 @@ class AMJournal(BaseLegacyRecord):
             ObjectList(panels_articlemeta, heading=_("ArticleMeta")),
         ]
     )
+
+
+class ClassicWebsitePageHTML(models.Model):
+    """
+    HTML de uma página do periódico no site clássico, por idioma
+    (/revistas/{acron}/{prefixo}{page_name}.htm).
+    As subclasses informam page_name e a âncora da seção na página nova.
+    """
+
+    page_name = None
+    anchor = None
+
+    scielo_journal = models.ForeignKey(
+        "journal.SciELOJournal",
+        on_delete=models.CASCADE,
+        related_name="%(class)s",
+        verbose_name=_("SciELO Journal"),
+    )
+    language = models.CharField(
+        _("Language"),
+        max_length=5,
+        choices=choices.CLASSIC_WEBSITE_PAGE_LANGUAGES,
+        null=True,
+        blank=True,
+    )
+    source_url = models.URLField(_("Source URL"), max_length=500, null=True, blank=True)
+    raw_html = models.TextField(_("Raw HTML"), null=True, blank=True)
+    extracted_html = models.TextField(_("Extracted HTML"), null=True, blank=True)
+    content_hash = models.CharField(
+        _("Content hash"), max_length=64, null=True, blank=True
+    )
+    status = models.CharField(
+        _("Status"),
+        max_length=20,
+        choices=choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS,
+        null=True,
+        blank=True,
+    )
+    http_status = models.PositiveSmallIntegerField(
+        _("HTTP status"), null=True, blank=True
+    )
+    detail = models.JSONField(_("Detail"), null=True, blank=True)
+    fetched_at = models.DateTimeField(_("Fetched at"), auto_now=True, null=True)
+
+    panels = [
+        FieldPanel("scielo_journal", read_only=True),
+        FieldPanel("language", read_only=True),
+        FieldPanel("source_url", read_only=True),
+        FieldPanel("status", read_only=True),
+        FieldPanel("http_status", read_only=True),
+        FieldPanel("fetched_at", read_only=True),
+        FieldPanel("detail", read_only=True),
+        FieldPanel("extracted_html", read_only=True),
+        FieldPanel("raw_html", read_only=True),
+    ]
+
+    class Meta:
+        abstract = True
+
+    def __str__(self):
+        return f"{self.scielo_journal} ({self.language or '-'}) {self.status or ''}".strip()
+
+    @classmethod
+    def record(
+        cls,
+        scielo_journal,
+        language,
+        source_url,
+        http_status=None,
+        raw_html=None,
+        extracted_html=None,
+    ):
+        """
+        Grava uma coleta. O HTML anterior permanece quando esta tentativa falha.
+        """
+        defaults = {
+            "source_url": source_url,
+            "http_status": http_status,
+            "detail": None,
+        }
+        if raw_html:
+            defaults.update(
+                status=choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK,
+                raw_html=raw_html,
+                extracted_html=extracted_html,
+                content_hash=hashlib.sha256(raw_html.encode("utf-8")).hexdigest(),
+            )
+        elif http_status in (404, 410):
+            defaults["status"] = choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_NOT_FOUND
+        else:
+            defaults["status"] = choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_ERROR
+        obj, _created = cls.objects.update_or_create(
+            scielo_journal=scielo_journal,
+            language=language,
+            defaults=defaults,
+        )
+        return obj
+
+    @property
+    def clean_html(self):
+        return self.extracted_html and nh3.clean(self.extracted_html)
+
+    @classmethod
+    def get_extracted_html(cls, scielo_journal, language_code):
+        """
+        HTML extraído da página clássica, sanitizado para ser exibido: o HTML
+        vem de fora e pode trazer script, eventos e links javascript:.
+        O idioma da página vem primeiro; se ele não tiver conteúdo, segue a
+        ordem de CLASSIC_WEBSITE_PAGE_LANGUAGES.
+        """
+        by_language = dict(
+            cls.objects.filter(
+                scielo_journal=scielo_journal,
+                status=choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK,
+            )
+            .exclude(extracted_html__isnull=True)
+            .exclude(extracted_html="")
+            .values_list("language", "extracted_html")
+        )
+        languages = [
+            (language_code or "")[:2],
+            *(code for code, _label in choices.CLASSIC_WEBSITE_PAGE_LANGUAGES),
+        ]
+        html = next(
+            (by_language[code] for code in languages if code in by_language), None
+        )
+        return html and nh3.clean(html)
+
+
+class AuthorInstructionsHTML(ClassicWebsitePageHTML):
+    page_name = "instruc"
+    anchor = "instructions"
+
+    class Meta:
+        verbose_name = _("Author instructions HTML")
+        verbose_name_plural = _("Author instructions HTML")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["scielo_journal", "language"],
+                name="unique_author_instructions_html_journal_language",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["status"]),
+            models.Index(fields=["language"]),
+        ]

@@ -25,3 +25,30 @@
 .inspect-label-scielo {
     color: var(--w-color-text-label);
 }
+
+.website-section {
+    margin-bottom: 2rem;
+}
+
+.website-section__options {
+    display: grid;
+    gap: 1.5rem;
+    grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+}
+
+.website-section iframe {
+    background: #fff;
+    border: 1px solid var(--w-color-border-furniture);
+    height: 28rem;
+    width: 100%;
+}
+
+.journal-forms {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.journal-forms .button {
+    margin: 0;
+}

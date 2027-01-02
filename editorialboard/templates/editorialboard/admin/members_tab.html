@@ -1,0 +1,23 @@
+{% load i18n %}
+
+<table class="listing">
+    <thead>
+        <tr><th>{% trans "Name" %}</th><th>{% trans "Role" %}</th><th></th></tr>
+    </thead>
+    <tbody>
+        {% for member in members %}
+            <tr>
+                <td>{{ member.fullname|default:"-" }}</td>
+                <td>
+                    {% if member.current_role %}{{ member.current_role.role.get_std_role_display }}{% else %}<span class="w-status">{% trans "Without a role: not shown on the website" %}</span>{% endif %}
+                </td>
+                <td>{% if can_change %}<a class="button button-small button-secondary" href="{% url edit_url_name member.pk %}">{% trans "Edit" %}</a>{% endif %}</td>
+            </tr>
+        {% empty %}
+            <tr><td colspan="3">{% trans "No members registered." %}</td></tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% if can_add %}
+    <a class="button" href="{% url add_url_name %}?journal={{ self.instance.pk }}">{% trans "Add member" %}</a>
+{% endif %}
