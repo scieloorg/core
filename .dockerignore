@@ -9,3 +9,9 @@
 .travis.yml
 venv
 core/media
+.git
+.envs
+.env
+.venv
+reports
+**/__pycache__

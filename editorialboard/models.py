@@ -189,7 +189,7 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
         ]
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return EditorialBoardMember.objects.filter(
             researcher__fullname__icontains=search_term
         ).prefetch_related("researcher")
@@ -556,7 +556,7 @@ class RoleModel(CommonControlField):
         return f"{self.std_role} | {self.declared_role}"
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(any_value):
+    def autocomplete_custom_queryset_filter(any_value, request=None):
         return RoleModel.objects.filter(
             Q(declared_role__icontains=any_value) | Q(std_role__icontains=any_value)
         )

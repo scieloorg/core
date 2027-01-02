@@ -1,3 +1,4 @@
+import django_filters
 from django.urls import reverse
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
@@ -5,6 +6,7 @@ from wagtail.admin.viewsets.base import ViewSet
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSet, SnippetViewSetGroup
 
+from article.choices import FAILED_ATTRIBUTES
 from article.models import (
     Article,
     ArticleExporter,
@@ -15,11 +17,15 @@ from article.models import (
     AMArticle,
     ArticlePeerReviewStats
 )
+from collection.filters import (
+    CollectionFilterViewSetMixin,
+    CollectionRelatedFilterSet,
+)
 from config.menu import get_menu_order
 from core.viewsets import LegacyRecordSnippetViewSet
 
 
-class ArticleAvailabilitySnippetViewSet(SnippetViewSet):
+class ArticleAvailabilitySnippetViewSet(CollectionFilterViewSetMixin, SnippetViewSet):
     model = ArticleAvailability
     menu_label = _("Article Availability")
     menu_icon = "link"
@@ -40,6 +46,32 @@ class ArticleAvailabilitySnippetViewSet(SnippetViewSet):
 # register_snippet(ArticleAvailabilitySnippetViewSet)
 
 
+class ArticleFilterSet(CollectionRelatedFilterSet):
+    failed_attributes = django_filters.ChoiceFilter(
+        label=_("Attribute with load errors"),
+        choices=FAILED_ATTRIBUTES,
+        method="filter_failed_attributes",
+    )
+
+    class Meta:
+        model = Article
+        fields = [
+            "is_public",
+            "is_classic_public",
+            "is_new_public",
+            "data_status",
+            "valid",
+            "journal__scielojournal__collection",
+            "article_type",
+            "data_availability_status",
+        ]
+
+    def filter_failed_attributes(self, queryset, name, value):
+        if not value:
+            return queryset
+        return queryset.filter(errors__failed_attributes__contains=[value])
+
+
 class ArticleSnippetViewSet(SnippetViewSet):
     model = Article
     menu_label = _("Article")
@@ -52,21 +84,12 @@ class ArticleSnippetViewSet(SnippetViewSet):
         "pid_v2",
         "is_classic_public",
         "is_new_public",
-        "valid",
+        "failed_attributes",
         "data_status",
         "created",
         "updated",
     )
-    list_filter = [
-        "is_public",
-        "is_classic_public",
-        "is_new_public",
-        "data_status",
-        "valid",
-        "journal__scielojournal__collection",
-        "article_type",
-        "data_availability_status",
-    ]
+    filterset_class = ArticleFilterSet
     search_fields = (
         "titles__plain_text",
         "pid_v2",
@@ -76,7 +99,7 @@ class ArticleSnippetViewSet(SnippetViewSet):
     )
 
 
-class ArticleExporterSnippetViewSet(SnippetViewSet):
+class ArticleExporterSnippetViewSet(CollectionFilterViewSetMixin, SnippetViewSet):
     model = ArticleExporter
     menu_label = _("Article Export")
     menu_icon = "folder"
@@ -130,7 +153,7 @@ class ArticleFundingSnippetViewSet(SnippetViewSet):
     )
 
 
-class ArticleSourceSnippetViewSet(SnippetViewSet):
+class ArticleSourceSnippetViewSet(CollectionFilterViewSetMixin, SnippetViewSet):
     """Custom ViewSet for ArticleSource snippets"""
 
     model = ArticleSource
@@ -157,7 +180,7 @@ class ArticleSourceSnippetViewSet(SnippetViewSet):
 
 # register_snippet(ArticleSourceSnippetViewSet)
 
-class AMArticleSnippetViewSet(LegacyRecordSnippetViewSet):
+class AMArticleSnippetViewSet(CollectionFilterViewSetMixin, LegacyRecordSnippetViewSet):
     """ViewSet for AMArticle (Legacy Article) snippets"""
     
     model = AMArticle
@@ -192,7 +215,9 @@ class AMArticleSnippetViewSet(LegacyRecordSnippetViewSet):
     list_per_page = 25
 
 
-class ArticlePeerReviewStatsSnippetViewSet(SnippetViewSet):
+class ArticlePeerReviewStatsSnippetViewSet(
+    CollectionFilterViewSetMixin, SnippetViewSet
+):
     model = ArticlePeerReviewStats
     menu_label = _("Peer Review Stats")
     menu_icon = "chart-bar"

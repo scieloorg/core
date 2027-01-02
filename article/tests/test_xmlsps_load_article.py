@@ -310,12 +310,8 @@ EXPECTED_PEER_REVIEW = {
     "days_receive_to_published_estimated": False,
 }
 
-# sec[@sec-type="data-availability"]/@specific-use e o texto dos <p>, por idioma
+# sec[@sec-type="data-availability"]/@specific-use
 EXPECTED_DATA_AVAILABILITY_STATUS = "data-available"
-EXPECTED_DATA_AVAILABILITY_STATEMENTS = {
-    ("pt", "Os dados estão disponíveis no repositório institucional."),
-    ("en", "The data are available in the institutional repository."),
-}
 
 # subj-group[@subj-group-type="heading"]/subject (article e sub-article)
 EXPECTED_SECTIONS = {
@@ -545,6 +541,7 @@ class LoadArticleFromXMLTest(XMLToArticleTestCase):
 
     def test_load_finishes_without_errors(self):
         self.assertNotIn("errors", self.article.errors or {})
+        self.assertNotIn("failed_attributes", self.article.errors or {})
         self.assertTrue(self.article.valid)
         self.assertEqual(self.article.data_status, choices.DATA_STATUS_COMPLETED)
         self.assertEqual(
@@ -623,11 +620,8 @@ class LoadArticleFromXMLTest(XMLToArticleTestCase):
             self.article.data_availability_status, EXPECTED_DATA_AVAILABILITY_STATUS
         )
         self.assertIsNone(self.article.invalid_data_availability_status)
-        got = {
-            (item.language.code2, item.text)
-            for item in self.article.data_availability_statements.all()
-        }
-        self.assertEqual(got, EXPECTED_DATA_AVAILABILITY_STATEMENTS)
+        # a gravação das declarações está suspensa (#1537)
+        self.assertFalse(self.article.data_availability_statements.exists())
 
     def test_main_language(self):
         self.assertIn("pt", {lang.code2 for lang in self.article.languages.all()})
@@ -1061,3 +1055,4 @@ class LoadArticleXMLVariationsTest(XMLToArticleTestCase):
         article = Article.objects.get(pid_v3=EXPECTED_PID_V3)
         self.assertFalse(article.valid)
         self.assertIn("errors", article.errors)
+        self.assertIn("pids", article.errors["failed_attributes"])

@@ -1,71 +1,41 @@
-ARG PYTHON_VERSION=3.11-bookworm
+ARG PYTHON_VERSION=3.11-slim-trixie
+FROM python:${PYTHON_VERSION} AS python
 
-# define an alias for the specfic python version used in this file.
-FROM python:${PYTHON_VERSION} as python
-
-# Python build stage
-FROM python as python-build-stage
-
+FROM python AS python-build-stage
 ARG BUILD_ENVIRONMENT=production
 
-# Install apt packages
 RUN apt-get update && apt-get install --no-install-recommends -y \
-  # dependencies for building Python packages
-  git \
-  build-essential \
-  # psycopg2 dependencies
-  libpq-dev
+    git build-essential libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
 
-# Requirements are installed here to ensure they will be cached.
-COPY ./requirements .
+COPY ./requirements /requirements
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -m pip install --upgrade "pip>=26.2" setuptools pysolr && \
+    python -m pip wheel --wheel-dir /wheels "pip>=26.2" -r /requirements/${BUILD_ENVIRONMENT}.txt
 
-# Update pip
-RUN python -m pip install --upgrade pip
-
-# Garante setuptools disponível
-# ==80.10.2
-RUN pip install --upgrade setuptools
-RUN pip install --upgrade pysolr
-
-# Create Python Dependency and Sub-Dependency Wheels.
-RUN pip wheel --wheel-dir /usr/src/app/wheels  \
-  -r ${BUILD_ENVIRONMENT}.txt
-
-
-# Python 'run' stage
-FROM python as python-run-stage
-
+FROM python AS python-run-stage
 ARG BUILD_ENVIRONMENT=production
 ARG APP_HOME=/app
 
-ENV PYTHONUNBUFFERED 1
-ENV PYTHONDONTWRITEBYTECODE 1
-ENV BUILD_ENV ${BUILD_ENVIRONMENT}
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    BUILD_ENV=${BUILD_ENVIRONMENT}
 
 WORKDIR ${APP_HOME}
 
-RUN addgroup --system --gid 102 django \
+# The repository ships compiled .mo catalogs and psycopg2-binary bundles libpq.
+# Installing gettext here would also install the system libxml2 package.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install --no-install-recommends -y media-types \
+    && rm -rf /var/lib/apt/lists/* \
+    && addgroup --system --gid 102 django \
     && adduser --system --uid 101 --gid 102 django
 
-
-# Install required system dependencies
-RUN apt-get update && apt-get install --no-install-recommends -y \
-  # psycopg2 dependencies
-  libpq-dev \
-  # Translations dependencies
-  gettext \
-  # cleaning up unused files
-  && apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false \
-  && rm -rf /var/lib/apt/lists/*
-
-# All absolute dir copies ignore workdir instruction. All relative dir copies are wrt to the workdir instruction
-# copy python dependency wheels from python-build-stage
-COPY --from=python-build-stage /usr/src/app/wheels  /wheels/
-
-# use wheels to install python dependencies
-RUN pip install --no-cache-dir --no-index --find-links=/wheels/ /wheels/* \
-  && rm -rf /wheels/
-
+RUN --mount=type=bind,from=python-build-stage,source=/wheels,target=/wheels \
+    python -m pip install --no-cache-dir --no-index /wheels/pip-*.whl && \
+    python -m pip install --no-cache-dir --no-index /wheels/*.whl && \
+    python -m pip check && \
+    python -m pip uninstall -y pip
 
 COPY --chown=django:django ./compose/production/django/entrypoint /entrypoint
 RUN sed -i 's/\r$//g' /entrypoint
