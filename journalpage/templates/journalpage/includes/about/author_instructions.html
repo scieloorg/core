@@ -2,6 +2,9 @@
 {% load wagtailcore_tags %}
 
 <h4 id="instructions">{% trans 'INSTRUÇÕES PARA OS AUTORES' %}</h4>
+{% if instructions_html %}
+  {{ instructions_html|safe }}
+{% else %}
 <!-- O texto e o formato das instruções é livre e pode variar de acordo com o periódico ou com a área temática, entretanto, é necessário que sejam abordados os seguintes elementos:-->
 <h5 id="item-4-1">{% trans 'Tipos de documentos aceitos' %}</h5>
 <!-- Pode haver mais de um. Permitir adicionar novo -->
@@ -48,6 +51,7 @@
 <p>
     <small>{% trans '*dados precisam estar disponíveis em alfabeto romano' %}</small>
 </p>
+{% endif %}
 <hr>
 
 <!-- fim /app/opac/webapp/../../data/pages/abcd/pinstruc.htm -->

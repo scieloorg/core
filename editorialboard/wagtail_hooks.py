@@ -2,11 +2,15 @@ from django.http import HttpResponseRedirect
 from django.utils.translation import gettext_lazy as _
 from wagtail.admin.panels import FieldPanel, InlinePanel
 from wagtail.snippets.models import register_snippet
-from wagtail.snippets.views.snippets import CreateView, SnippetViewSet, SnippetViewSetGroup
+from wagtail.snippets.views.snippets import (
+    CreateView,
+    SnippetViewSet,
+    SnippetViewSetGroup,
+)
 from wagtailautocomplete.edit_handlers import AutocompletePanel
 
-from collection.filters import CollectionFilterViewSetMixin
 from config.menu import get_menu_order
+from core.viewsets import ClassicWebsitePageHTMLViewSet
 
 from .models import EditorialBoardHTML, EditorialBoardMember, RoleModel
 
@@ -50,25 +54,10 @@ class RoleModelAdmin(SnippetViewSet):
     search_fields = ("declared_role",)
 
 
-class EditorialBoardHTMLAdmin(CollectionFilterViewSetMixin, SnippetViewSet):
+class EditorialBoardHTMLAdmin(ClassicWebsitePageHTMLViewSet):
     model = EditorialBoardHTML
     menu_label = _("Editorial Board HTML")
-    menu_icon = "code"
     menu_order = 300
-    add_to_settings_menu = False
-    list_display = (
-        "scielo_journal",
-        "language",
-        "status",
-        "http_status",
-        "fetched_at",
-    )
-    list_filter = ("status", "language", "scielo_journal__collection")
-    search_fields = (
-        "id",
-        "scielo_journal__journal__title",
-        "scielo_journal__journal_acron",
-    )
 
 
 class EditorialBoardMemberGroupViewSet(SnippetViewSetGroup):
@@ -81,4 +70,6 @@ class EditorialBoardMemberGroupViewSet(SnippetViewSetGroup):
         RoleModelAdmin,
         EditorialBoardHTMLAdmin,
     )
+
+
 register_snippet(EditorialBoardMemberGroupViewSet)

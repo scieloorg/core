@@ -2,6 +2,8 @@ from django.contrib.auth import get_user_model
 from wagtail.permission_policies import ModelPermissionPolicy
 from wagtail.snippets.views.snippets import CreateView, EditView, SnippetViewSet
 
+from collection.filters import CollectionFilterViewSetMixin
+
 
 class CommonControlFieldCreateView(CreateView):
     """
@@ -27,6 +29,7 @@ class CommonControlFieldViewSet(SnippetViewSet):
 
     add_view_class = CommonControlFieldCreateView
     edit_view_class = CommonControlFieldEditView
+
 
 class NoAddPermissionPolicy(ModelPermissionPolicy):
     """
@@ -60,3 +63,23 @@ class LegacyRecordSnippetViewSet(CommonControlFieldViewSet):
     @property
     def permission_policy(self):
         return NoAddPermissionPolicy(self.model)
+
+
+class ClassicWebsitePageHTMLViewSet(CollectionFilterViewSetMixin, SnippetViewSet):
+    """ViewSet base para as páginas coletadas do site clássico (journal.ClassicWebsitePageHTML)."""
+
+    menu_icon = "code"
+    add_to_settings_menu = False
+    list_display = (
+        "scielo_journal",
+        "language",
+        "status",
+        "http_status",
+        "fetched_at",
+    )
+    list_filter = ("status", "language", "scielo_journal__collection")
+    search_fields = (
+        "id",
+        "scielo_journal__journal__title",
+        "scielo_journal__journal_acron",
+    )
