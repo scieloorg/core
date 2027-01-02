@@ -42,15 +42,15 @@ def fix_get_data_to_compare(xml_adapter):
     data["body_fragment_fingerprint"] = xml_with_pre.body_fragment_fingerprint
     data["surnames"] = xml_with_pre.surnames
     data["pid_v2"] = xml_with_pre.v2
-    data["place"] = get_place(xml_adapter)
+    data["position"] = get_article_position(xml_adapter)
     return data
 
 
-def get_place(xml_adapter):
+def get_article_position(xml_adapter):
     """
-    Fascículo e localização do artigo, normalizados como em PidProviderXML
+    Posição do artigo: fascículo e localização nele, normalizados como em PidProviderXML
     (ver PidProviderXML._add_issue). Não entra na nota: é usado para rever o
-    candidato reprovado (ver match_review.is_same_location_in_issue).
+    candidato reprovado (ver match_review.is_same_position_in_issue).
     """
     return {
         "pub_year": xml_adapter.pub_year or xml_adapter.article_pub_year,
