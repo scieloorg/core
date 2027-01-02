@@ -14,7 +14,7 @@ import time
 import traceback
 from contextlib import contextmanager
 
-from celery.exceptions import SoftTimeLimitExceeded
+from celery.exceptions import Ignore, SoftTimeLimitExceeded
 
 from tracker.execution.dispatch import BrokerUnavailableError
 from tracker.models import TaskTracker, UnexpectedEvent
@@ -22,6 +22,13 @@ from tracker.models import TaskTracker, UnexpectedEvent
 
 class NothingToProcess(Exception):
     ...
+
+
+class AlreadyResumedError(Ignore):
+    """
+    A execução anterior já tem continuação (ex.: foi retomada manualmente
+    enquanto a continuação estava na fila). O Celery descarta a task.
+    """
 
 
 class TaskExecution:
@@ -75,15 +82,19 @@ class TaskExecution:
         self.params = params
         # continuação (ver tracker.execution.resumable): liga ao TaskTracker
         # que parou
-        parent = (
+        self.parent = (
             TaskTracker.objects.filter(id=parent_execution_id).first()
             if parent_execution_id
             else None
         )
+        if self.parent and self.parent.continuations.exists():
+            raise AlreadyResumedError(
+                f"Execution {parent_execution_id} was already resumed"
+            )
         self.task_tracker = TaskTracker.create(
             name=name,
             item=item,
-            parent=parent,
+            parent=self.parent,
             task_id=task_id,
             detail=self._to_json({"2_params": params}),
         )
