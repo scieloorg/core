@@ -1,5 +1,6 @@
 import logging
 import sys
+from functools import partial
 
 from django.contrib.auth import get_user_model
 from django.utils.translation import gettext_lazy as _
@@ -18,7 +19,12 @@ from core.utils.utils import _get_user
 from journal.models import Journal
 from pid_provider.models import PidProviderXML
 from researcher.models import ResearcherIdentifier
-from tracker.execution import start_resumable, task_options
+from tracker.execution import (
+    queue_is_full,
+    send_waiting_for_broker,
+    start_resumable,
+    task_options,
+)
 from tracker.models import UnexpectedEvent
 
 User = get_user_model()
@@ -805,6 +811,10 @@ def task_harvest_articles(
       continuação, ligada a esta execução (``parent_execution_id``). O
       ``SoftTimeLimitExceeded`` também gera continuação, a partir da última
       página completa.
+    - Se o broker (Redis) ficar fora do ar, a coleta espera ele voltar; se
+      demorar demais, é interrompida na página em curso, sem perdê-la.
+    - Se a fila do pipeline estiver cheia (``MAX_QUEUE_LENGTH``), a coleta
+      para entre duas páginas e a continuação vai para o fim da fila.
     - Se a execução for interrompida (inclusive pela recusa da
       continuação), o erro também vai para ``UnexpectedEvent`` e segue
       adiante.
@@ -840,6 +850,9 @@ def task_harvest_articles(
                 checkpoint=resumption.state.get("harvest"),
             )
             resumption.keep("harvest", builder.get_checkpoint)
+            resumption.stop_when(
+                "queue_full", partial(queue_is_full, task_process_article_pipeline)
+            )
 
             for item_kwargs in builder.from_harvest():
                 if item_kwargs is None:
@@ -848,7 +861,12 @@ def task_harvest_articles(
                     f"{item_kwargs.get('collection_acron')} {item_kwargs.get('pid')}"
                 )
                 with task_exec.recording_errors(item=document):
-                    task_process_article_pipeline.delay(**item_kwargs, **common_kwargs)
+                    send_waiting_for_broker(
+                        task_process_article_pipeline.delay,
+                        on_recovery=task_exec.add_event,
+                        **item_kwargs,
+                        **common_kwargs,
+                    )
                     task_exec.total_processed += 1
                 resumption.step()
 
@@ -950,7 +968,9 @@ def task_dispatch_articles(
             for item_kwargs in item_iterator:
                 if item_kwargs is None:
                     continue
-                task_process_article_pipeline.delay(**item_kwargs, **common_kwargs)
+                send_waiting_for_broker(
+                    task_process_article_pipeline.delay, **item_kwargs, **common_kwargs
+                )
 
     except Exception as e:
         exc_type, exc_value, exc_traceback = sys.exc_info()
@@ -1053,7 +1073,9 @@ def _process_article_in_collection(
         )
 
 
-@celery_app.task(bind=True)
+# ignore_result: ninguém lê o resultado, e guardá-lo (com os parâmetros, por
+# CELERY_RESULT_EXTENDED) ocuparia a memória do Redis por um dia
+@celery_app.task(bind=True, ignore_result=True)
 def task_process_article_pipeline(
     self,
     # Entrada para fluxo A (XML URL → ArticleSource → PidProviderXML)
