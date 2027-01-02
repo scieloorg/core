@@ -22,7 +22,6 @@ from journal.permissions import JournalPermissionPolicy
 from .models import EditorialBoardHTML, EditorialBoardMember, RoleModel
 from .proxys import JournalProxyEditorialBoard
 
-
 register_permission_policy(
     EditorialBoardMember, JournalPermissionPolicy(EditorialBoardMember, "journal")
 )
@@ -117,4 +116,6 @@ class EditorialBoardMemberGroupViewSet(SnippetViewSetGroup):
         RoleModelAdmin,
         EditorialBoardHTMLAdmin,
     )
+
+
 register_snippet(EditorialBoardMemberGroupViewSet)
