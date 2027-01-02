@@ -4,7 +4,8 @@ Registro e retomada da execução de tasks, para qualquer app.
 - ``dispatch``: envio de tasks que espera o broker voltar e limite da fila;
 - ``record``: ``TaskExecution``, o registro de uma execução no ``TaskTracker``;
 - ``resumable``: ``Resumption`` e ``start_resumable``, a retomada após
-  interrupção (orçamento de tempo, checkpoint e continuação).
+  interrupção (orçamento de tempo, checkpoint e continuação);
+- ``recovery``: retomada manual ou periódica das execuções que pararam.
 """
 
 from tracker.execution.dispatch import (
