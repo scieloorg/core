@@ -18,6 +18,7 @@ TASK_PRIORITY = 1
 # LIMPEZA DE TAREFAS ANTIGAS
 # ==============================================================================
 
+
 def delete_outdated_tasks(task_list=None):
     """
     Deleta todas as tarefas relacionadas aos módulos Article e PidProvider
@@ -51,7 +52,6 @@ def delete_outdated_tasks(task_list=None):
         "article.tasks.task_dispatch_articles_from_article",
         "article.tasks.task_dispatch_articles_from_article_source",
         "issue.tasks.load_issue_from_article_meta",
-
         # Tarefas de Article sem namespace (legacy)
         "article_complete_data",
         "convert_xml_to_other_formats",
@@ -86,6 +86,7 @@ def delete_outdated_tasks(task_list=None):
 # ==============================================================================
 # AGENDAMENTO PRINCIPAL
 # ==============================================================================
+
 
 def schedule_tasks(username):
     """
@@ -150,6 +151,7 @@ def schedule_task_resume_executions(username, enabled=False):
 # ==============================================================================
 # TAREFAS DE ARTICLE MANTIDAS
 # ==============================================================================
+
 
 def schedule_task_harvest_articles(username, enabled=False):
     """
@@ -317,6 +319,7 @@ def schedule_task_fix_article_status(username, enabled=False):
 # TAREFAS DE BIGBANG
 # ==============================================================================
 
+
 def schedule_bigbang_start(username, enabled=False):
     """
     Agenda a tarefa de start do bigbang
@@ -363,6 +366,7 @@ def schedule_bigbang_delete_outdated_tasks(username, enabled=False):
 # ==============================================================================
 # TAREFAS DE JOURNAL
 # ==============================================================================
+
 
 def schedule_load_journal_from_article_meta(username, enabled=False):
     """
@@ -511,6 +515,7 @@ def schedule_export_journal_to_articlemeta(username, enabled=False):
 # TAREFAS DE ISSUE
 # ==============================================================================
 
+
 def schedule_load_issue_from_articlemeta(username, enabled=False):
     """
     Agenda a tarefa de carregar issues do ArticleMeta
@@ -620,6 +625,7 @@ def schedule_export_issue_to_articlemeta(username, enabled=False):
 # ==============================================================================
 # TAREFAS DE PID PROVIDER
 # ==============================================================================
+
 
 def schedule_fix_pid_provider_xmls_status(username, enabled=False):
     """
