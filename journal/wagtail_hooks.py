@@ -6,8 +6,8 @@ from django.urls import path, reverse
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from wagtail import hooks
-from wagtail.admin.panels import FieldPanel
 from wagtail.admin import widgets as wagtailadmin_widgets
+from wagtail.admin.panels import FieldPanel
 from wagtail.admin.ui.tables import Column
 from wagtail.admin.widgets.button import HeaderButton
 from wagtail.permissions import policy_registry, register_permission_policy
@@ -158,9 +158,7 @@ class JournalEditorFilterSet(JournalFilterSet):
     )
 
     def filter_incomplete_editorial_board(self, queryset, name, value):
-        lookup = {
-            "pk__in": EditorialBoardMember.objects.incomplete().values("journal")
-        }
+        lookup = {"pk__in": EditorialBoardMember.objects.incomplete().values("journal")}
         return queryset.filter(**lookup) if value else queryset.exclude(**lookup)
 
 
@@ -372,11 +370,15 @@ class SciELOJournalAdminViewSet(
         )
         return JsonResponse(
             {
-                "issn_scielo": models.SciELOJournal.get_issn_scielo_from_journal(journal),
+                "issn_scielo": models.SciELOJournal.get_issn_scielo_from_journal(
+                    journal
+                ),
                 "suggested_acron": suggested,
-                "message": _("Acronym {} is already used in this collection.").format(acron)
-                if exists
-                else "",
+                "message": (
+                    _("Acronym {} is already used in this collection.").format(acron)
+                    if exists
+                    else ""
+                ),
             }
         )
 
@@ -386,7 +388,15 @@ class AMJournalAdmin(CollectionFilterViewSetMixin, LegacyRecordSnippetViewSet):
     menu_label = _("AM Journal")
     menu_icon = "folder"
     menu_order = get_menu_order("amjournal")
-    list_display = ("pid", "collection", "processing_date", "status", "allow_import_from_am", "allow_export_to_am", "updated")
+    list_display = (
+        "pid",
+        "collection",
+        "processing_date",
+        "status",
+        "allow_import_from_am",
+        "allow_export_to_am",
+        "updated",
+    )
     list_filter = ("collection", "status", "allow_import_from_am", "allow_export_to_am")
     search_fields = ("pid",)
 
