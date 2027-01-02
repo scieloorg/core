@@ -214,6 +214,21 @@ class ResumptionOtherLoopsTest(SimpleTestCase):
         self.assertTrue(resumption.should_stop())
         self.assertEqual(resumption.stopped_by, "time_budget")
 
+    def test_stop_when_stops_only_after_a_step(self):
+        resumption, task_exec, task = _resumption()
+        resumption.stop_when("queue_full", lambda: True)
+        # cada execução avança ao menos um passo
+        self.assertFalse(resumption.should_stop())
+        resumption.step()
+        self.assertTrue(resumption.should_stop())
+        self.assertEqual(resumption.stopped_by, "queue_full")
+
+    def test_stop_when_goes_on_while_the_condition_is_false(self):
+        resumption, task_exec, task = _resumption()
+        resumption.stop_when("queue_full", lambda: False)
+        resumption.step()
+        self.assertFalse(resumption.should_stop())
+
     def test_keep_puts_the_state_of_the_loop_in_the_checkpoint(self):
         clock = FakeClock()
         source = FakeSource({"scl": {"page": 3}})
