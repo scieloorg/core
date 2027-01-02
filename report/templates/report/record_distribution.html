@@ -1,0 +1,13 @@
+{% extends "report/record_report_base.html" %}
+{% load i18n %}
+
+{% block column_headers %}
+    {% for status, label in report.columns %}
+        <th colspan="2"{% if status %} title="{{ status }}"{% endif %}>{{ label }}</th>
+    {% endfor %}
+    <th rowspan="2">{% translate "Total" %}</th>
+{% endblock %}
+
+{% block column_subheaders %}
+    {% for column in report.columns %}<th>n</th><th>%</th>{% endfor %}
+{% endblock %}
