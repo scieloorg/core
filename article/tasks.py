@@ -7,7 +7,7 @@ from django.utils.translation import gettext_lazy as _
 
 from article import controller
 from article.controller import ArticleIteratorBuilder
-from article.models import Article, ArticleFormat, ArticleSource, AMArticle
+from article.models import AMArticle, Article, ArticleFormat, ArticleSource
 from article.report import unavailable_items
 from article.sources.preprint import harvest_preprints
 from article.sources.xmlsps import load_article
@@ -59,7 +59,7 @@ def load_funding_data(user, file_path):
     controller.read_file(user, file_path)
 
 
-@celery_app.task(bind=True, name=_('load_preprints'))
+@celery_app.task(bind=True, name=_("load_preprints"))
 def load_preprint(self, user_id, oai_pmh_preprint_uri):
     """
     Coleta e carrega preprints de um endpoint OAI-PMH específico.
@@ -256,7 +256,11 @@ def transfer_license_statements_fk_to_article_license(
         instance.license = first.license
         if not instance.license and first.data:
             data = first.data
-            instance.license = License.create_or_update(user, license_type=data.get("license_type"), version=data.get("license_version"))
+            instance.license = License.create_or_update(
+                user,
+                license_type=data.get("license_type"),
+                version=data.get("license_version"),
+            )
 
         if not instance.license:
             continue
@@ -264,16 +268,14 @@ def transfer_license_statements_fk_to_article_license(
         articles_to_update.append(instance)
 
     if articles_to_update:
-        Article.objects.bulk_update(
-            articles_to_update, ["license", "updated_by"]
-        )
+        Article.objects.bulk_update(articles_to_update, ["license", "updated_by"])
 
 
 def get_researcher_identifier_unnormalized():
     """
     Retorna identificadores de e-mail que não seguem formato padrão RFC 5322.
 
-    Filtra objetos ResearcherIdentifier que possuem source_name="EMAIL" 
+    Filtra objetos ResearcherIdentifier que possuem source_name="EMAIL"
     mas cujo campo identifier não corresponde ao padrão de e-mail válido.
 
     Returns:
@@ -434,7 +436,7 @@ def task_export_articles_to_articlemeta(
                 "force_update": force_update,
                 "user_id": user_id,
                 "username": username,
-                "task_id": self.request.id if hasattr(self.request, 'id') else None,
+                "task_id": self.request.id if hasattr(self.request, "id") else None,
             },
         )
 
@@ -1112,7 +1114,9 @@ def task_process_article_pipeline(
             article_source = ArticleSource.objects.get(id=article_source_id)
         elif xml_url:
             if not collection_acron:
-                raise ValueError("collection_acron is required when xml_url is provided")
+                raise ValueError(
+                    "collection_acron is required when xml_url is provided"
+                )
             if not pid:
                 raise ValueError("pid is required when xml_url is provided")
             article_source = ArticleSource.create_or_update(
@@ -1138,9 +1142,9 @@ def task_process_article_pipeline(
                 "article_source_id, pp_xml_id or pid_v3."
             )
 
-        pp_xml = PidProviderXML.objects.select_related(
-            "current_version"
-        ).get(id=pp_xml_id)
+        pp_xml = PidProviderXML.objects.select_related("current_version").get(
+            id=pp_xml_id
+        )
         unexpected_event_item = str(pp_xml)
 
         article = load_article(user, pp_xml=pp_xml)
@@ -1182,7 +1186,9 @@ def task_process_article_pipeline(
 
 
 @celery_app.task(bind=True)
-def task_create_article_visual_counts(self, user_id=None, username=None, article_id=None):
+def task_create_article_visual_counts(
+    self, user_id=None, username=None, article_id=None
+):
     """
     Preenche os totais visuais dos artigos já carregados que têm XML.
     """
@@ -1191,9 +1197,7 @@ def task_create_article_visual_counts(self, user_id=None, username=None, article
     if article_id:
         articles = articles.filter(pk=article_id)
     for article in articles.iterator():
-        logging.info(
-            f"Starting visual counts for article id={article.pk} ({article})"
-        )
+        logging.info(f"Starting visual counts for article id={article.pk} ({article})")
         try:
             article.create_or_update_article_visual_counts(user)
         except Exception as e:
@@ -1205,4 +1209,3 @@ def task_create_article_visual_counts(self, user_id=None, username=None, article
                 exc_traceback=exc_traceback,
                 detail={"article_id": article.id},
             )
-
