@@ -105,7 +105,7 @@ def has_same_titles_and_authors(response, registered_data):
     )
 
 
-def has_same_body_beginning(response, registered_data, input_data):
+def has_similar_body_beginning(response, registered_data, input_data):
     """
     Indica se os corpos dos dois documentos começam praticamente iguais
     """
@@ -125,7 +125,7 @@ def get_labels_to_ignore(response, registered_data, input_data):
     """
     if has_same_titles_and_authors(response, registered_data):
         return {BODY_LABEL, BODY_FINGERPRINT_LABEL}
-    if has_same_body_beginning(response, registered_data, input_data):
+    if has_similar_body_beginning(response, registered_data, input_data):
         missing = {
             item["label"]
             for item in response["items"]
@@ -135,7 +135,7 @@ def get_labels_to_ignore(response, registered_data, input_data):
     return set()
 
 
-def ignore_items(response, labels):
+def recalculate_score_excluding_fields(response, labels):
     """
     Resultado de compare() recalculado sem os itens indicados
     """
@@ -167,7 +167,7 @@ def review_match(response, registered, registered_data, input_data):
     labels = get_labels_to_ignore(response, registered_data, input_data)
     if not labels or not is_same_location_in_issue(registered, input_data):
         return response
-    return ignore_items(response, labels)
+    return recalculate_score_excluding_fields(response, labels)
 
 
 def review_responses(responses, items, input_data, min_rate):
