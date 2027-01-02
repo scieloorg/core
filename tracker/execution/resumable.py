@@ -140,7 +140,8 @@ class Resumption:
         self._cursors = {}
         # chave do estado -> função que devolve o ponto de parada
         self._sources = {}
-        # motivo da parada -> função que diz se é hora de parar
+        # motivo da parada -> (função que diz se é hora de parar, a cada
+        # quantos passos consultá-la)
         self._stop_conditions = {}
 
     @property
@@ -166,19 +167,20 @@ class Resumption:
             self.stopped_by = next(
                 (
                     reason
-                    for reason, condition in self._stop_conditions.items()
-                    if condition()
+                    for reason, (condition, every) in self._stop_conditions.items()
+                    if self.done % every == 0 and condition()
                 ),
                 None,
             )
         return self.stopped
 
-    def stop_when(self, reason, condition):
+    def stop_when(self, reason, condition, every=1):
         """
-        ``condition()`` é consultada a cada ``should_stop``: se for True, a
-        execução para por ``reason`` e agenda a continuação.
+        Se ``condition()`` for True, a execução para por ``reason`` e agenda a
+        continuação. É consultada em ``should_stop``, a cada ``every`` passos
+        concluídos (aumente se a consulta custar caro, ex.: ao broker).
         """
-        self._stop_conditions[reason] = condition
+        self._stop_conditions[reason] = (condition, every)
 
     def step(self):
         """Conta um passo concluído e grava o progresso, se for a hora."""
