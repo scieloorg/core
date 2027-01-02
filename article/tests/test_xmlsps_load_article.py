@@ -364,13 +364,6 @@ EXPECTED_CONTRIB_PERSONS = {
     ("Ana", "Lima", None, None, None),
 }
 
-# (last_name, email)
-EXPECTED_CONTRIB_EMAILS = {
-    ("Silva", None),
-    ("Souza", "joao.souza@example.org"),  # xref corresp -> corresp[@id="c1"]/email
-    ("Lima", "ana.lima@example.org"),  # contrib/email
-}
-
 # aff: (orgname, orgdiv1, orgdiv2, país, código do país, estado, cidade)
 EXPECTED_AFFILIATIONS = {
     (
@@ -544,9 +537,7 @@ class LoadArticleFromXMLTest(XMLToArticleTestCase):
         self.assertNotIn("failed_attributes", self.article.errors or {})
         self.assertTrue(self.article.valid)
         self.assertEqual(self.article.data_status, choices.DATA_STATUS_COMPLETED)
-        self.assertEqual(
-            self.article.pp_xml.proc_status, pp_choices.PPXML_STATUS_DONE
-        )
+        self.assertEqual(self.article.pp_xml.proc_status, pp_choices.PPXML_STATUS_DONE)
 
     def test_pids(self):
         self.assertEqual(self.article.pid_v3, EXPECTED_PID_V3)
@@ -557,9 +548,7 @@ class LoadArticleFromXMLTest(XMLToArticleTestCase):
         # (não é um dado nativo do XML), então não é verificado aqui; só se
         # exige que exista e que não seja outro identificador.
         self.assertTrue(self.article.sps_pkg_name)
-        self.assertNotIn(
-            self.article.sps_pkg_name, (EXPECTED_PID_V3, EXPECTED_PID_V2)
-        )
+        self.assertNotIn(self.article.sps_pkg_name, (EXPECTED_PID_V3, EXPECTED_PID_V2))
 
     def test_article_type(self):
         self.assertEqual(self.article.article_type, EXPECTED_ARTICLE_TYPE)
@@ -716,11 +705,7 @@ class LoadArticleFromXMLTest(XMLToArticleTestCase):
 
     def test_contrib_person_with_multiple_affiliations(self):
         # um ContribPerson por afiliação do autor
-        got = {
-            item[4]
-            for item in self.get_contrib_persons()
-            if item[1] == "Silva"
-        }
+        got = {item[4] for item in self.get_contrib_persons() if item[1] == "Silva"}
         self.assertEqual(
             got,
             {"Universidade de São Paulo", "Universidade Federal do Rio de Janeiro"},
@@ -738,15 +723,25 @@ class LoadArticleFromXMLTest(XMLToArticleTestCase):
         self.assertEqual(set(got), EXPECTED_CONTRIB_PERSONS)
         self.assertEqual(len(got), len(EXPECTED_CONTRIB_PERSONS))
 
-    @unittest.expectedFailure
+    def get_contrib_emails(self, last_name):
+        return set(
+            self.article.contrib_persons.filter(last_name=last_name).values_list(
+                "email", flat=True
+            )
+        )
+
     def test_contrib_persons_email(self):
-        # Divergência conhecida: o email (de contrib/email ou do corresp
-        # referenciado pelo autor) não é gravado em ContribPerson.email.
-        got = {
-            (item.last_name, item.email)
-            for item in self.article.contrib_persons.filter(last_name__isnull=False)
-        }
-        self.assertEqual(got, EXPECTED_CONTRIB_EMAILS)
+        # contrib/email
+        self.assertEqual(self.get_contrib_emails("Lima"), {"ana.lima@example.org"})
+        # autor sem email no XML
+        self.assertEqual(self.get_contrib_emails("Silva"), {None})
+
+    @unittest.expectedFailure
+    def test_contrib_persons_email_from_corresp(self):
+        # Divergência conhecida: o email do corresp referenciado pelo autor
+        # (xref corresp -> corresp[@id="c1"]/email) não é gravado em
+        # ContribPerson.email.
+        self.assertEqual(self.get_contrib_emails("Souza"), {"joao.souza@example.org"})
 
     def test_affiliations(self):
         got = {
@@ -806,7 +801,9 @@ class ReloadArticleFromXMLTest(XMLToArticleTestCase):
         def snapshot(article):
             return {
                 "contrib_persons": article.contrib_persons.count(),
-                "contrib_collabs": ContribCollab.objects.filter(article=article).count(),
+                "contrib_collabs": ContribCollab.objects.filter(
+                    article=article
+                ).count(),
                 "affiliations": ArticleAffiliation.objects.filter(
                     article=article
                 ).count(),
@@ -835,6 +832,81 @@ class ReloadArticleFromXMLTest(XMLToArticleTestCase):
 
 class LoadArticleXMLVariationsTest(XMLToArticleTestCase):
     """Variações do XML e o efeito correspondente em Article."""
+
+    def test_orcid_as_url_is_saved_without_url(self):
+        for prefix in ("https://orcid.org/", "http://www.orcid.org/"):
+            with self.subTest(prefix=prefix):
+                xml = replace_once(
+                    XML, "0000-0002-1825-0097", f"{prefix}0000-0002-1825-0097"
+                )
+                article = self.load(xml)
+                self.assertNotIn("errors", article.errors or {})
+                self.assertEqual(
+                    {
+                        item.orcid
+                        for item in article.contrib_persons.filter(last_name="Silva")
+                    },
+                    {"0000-0002-1825-0097"},
+                )
+
+    def test_invalid_orcid_does_not_discard_the_author(self):
+        xml = replace_once(XML, "0000-0002-1825-0097", "https://orcid.org/invalido")
+        article = self.load(xml)
+        silva = article.contrib_persons.filter(last_name="Silva")
+        self.assertEqual([item.orcid for item in silva], [None, None])
+        self.assertEqual(
+            {item["function"] for item in article.errors["errors"]}, {"get_orcid"}
+        )
+        self.assertEqual(article.errors["failed_attributes"], ["contrib_persons"])
+
+    def test_affiliations_with_same_institution_do_not_overwrite_each_other(self):
+        # aff2 com a mesma instituição de aff1 e país em branco
+        xml = replace_once(
+            XML,
+            '<institution content-type="orgname">'
+            "Universidade Federal do Rio de Janeiro</institution>",
+            '<institution content-type="orgname">'
+            "Universidade de São Paulo</institution>",
+        )
+        head, sep, tail = xml.partition('<aff id="aff2">')
+        self.assertTrue(sep)
+        tail = tail.replace(
+            '<country country="BR">Brasil</country>', "<country> </country>", 1
+        )
+        pp_xml = self.create_pp_xml(head + sep + tail)
+        expected = [
+            ("Instituto de Biologia", None),
+            ("Faculdade de Medicina", "Brasil"),
+        ]
+        # a recarga não duplica nem troca os dados das afiliações
+        for i in range(2):
+            with self.subTest(load=i):
+                article = load_article(self.user, pp_xml=pp_xml)
+                got = ArticleAffiliation.objects.filter(article=article).values_list(
+                    "raw_level_1", "raw_country_name"
+                )
+                self.assertCountEqual(got, expected)
+                self.assertEqual(
+                    article.contrib_persons.get(
+                        last_name="Souza"
+                    ).affiliation.raw_country_name,
+                    "Brasil",
+                )
+
+    def test_reload_updates_affiliation_changed_in_xml(self):
+        pp_xml = self.create_pp_xml(XML)
+        article = load_article(self.user, pp_xml=pp_xml)
+        affiliation = ArticleAffiliation.objects.get(
+            article=article, raw_institution_name="Universidade de São Paulo"
+        )
+        affiliation.raw_country_name = "País antigo"
+        affiliation.save()
+
+        load_article(self.user, pp_xml=pp_xml)
+
+        affiliation.refresh_from_db()
+        self.assertEqual(affiliation.raw_country_name, "Brasil")
+        self.assertEqual(ArticleAffiliation.objects.filter(article=article).count(), 2)
 
     def test_elocation_id_instead_of_pages(self):
         xml = replace_once(
@@ -894,8 +966,7 @@ class LoadArticleXMLVariationsTest(XMLToArticleTestCase):
     def test_incomplete_received_date_makes_interval_estimated(self):
         xml = replace_once(
             XML,
-            '<date date-type="received">\n'
-            "          <day>01</day>\n",
+            '<date date-type="received">\n' "          <day>01</day>\n",
             '<date date-type="received">\n',
         )
         article = self.load(xml)
@@ -925,9 +996,7 @@ class LoadArticleXMLVariationsTest(XMLToArticleTestCase):
             article.data_availability_status,
             choices.DATA_AVAILABILITY_STATUS_INVALID,
         )
-        self.assertEqual(
-            article.invalid_data_availability_status, "not-a-valid-status"
-        )
+        self.assertEqual(article.invalid_data_availability_status, "not-a-valid-status")
 
     def test_data_availability_other_valid_value(self):
         xml = XML.replace(
@@ -1012,7 +1081,9 @@ class LoadArticleXMLVariationsTest(XMLToArticleTestCase):
         self.assertFalse(article.fundings.exists())
 
     def test_related_article_points_to_existing_article_with_that_doi(self):
-        corrected = Article.objects.create(pid_v3="CorrectedArticlePidV3XX", creator=self.user)
+        corrected = Article.objects.create(
+            pid_v3="CorrectedArticlePidV3XX", creator=self.user
+        )
         corrected.doi.add(
             DOI.objects.create(value="10.1590/1234-5678.2023.0001", creator=self.user)
         )
