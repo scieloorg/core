@@ -9,7 +9,8 @@ from tracker.execution.recovery import (
     executions_to_resume,
     resume_execution,
 )
-from .models import UnexpectedEvent, Hello
+
+from .models import Hello, UnexpectedEvent
 
 
 @celery_app.task(bind=True, name="cleanup_unexpected_events")
@@ -20,14 +21,14 @@ def delete_unexpected_events(self, exception_type, start_date=None, end_date=Non
 
     filters = {}
     if exception_type:
-        filters['exception_type__icontains'] =  exception_type
+        filters["exception_type__icontains"] = exception_type
 
     if start_date:
         start_date = datetime.fromisoformat(start_date)
-        filters['created__gte'] = start_date
+        filters["created__gte"] = start_date
     if end_date:
         end_date = datetime.fromisoformat(end_date)
-        filters['created__lte'] = end_date
+        filters["created__lte"] = end_date
 
     UnexpectedEvent.objects.filter(**filters).delete()
 
