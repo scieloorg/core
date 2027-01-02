@@ -536,6 +536,18 @@ RESUMABLE_TASK_TIME_LIMIT = env.int('RESUMABLE_TASK_TIME_LIMIT', default=4200)
 RESUMABLE_TASK_MAX_CONTINUATIONS = env.int('RESUMABLE_TASK_MAX_CONTINUATIONS', default=100)
 RESUMABLE_TASK_PROGRESS_INTERVAL = env.int('RESUMABLE_TASK_PROGRESS_INTERVAL', default=100)
 
+# Envio de tasks em lote (tracker.execution.dispatch)
+# - BROKER_MAX_WAIT: tempo máximo (segundos) à espera do broker (Redis) voltar,
+#   em cada envio; deve caber entre o soft e o hard time limit das tasks
+#   retomáveis, porque a continuação também espera
+# - BROKER_RETRY_INTERVAL: intervalo (segundos) entre as tentativas
+# - MAX_QUEUE_LENGTH: com esse número de mensagens na fila, a coleta para e
+#   agenda a continuação, para não esgotar a memória do broker (cada artigo
+#   ocupa cerca de 3 KB); 0 desliga o limite
+BROKER_MAX_WAIT = env.int('BROKER_MAX_WAIT', default=300)
+BROKER_RETRY_INTERVAL = env.int('BROKER_RETRY_INTERVAL', default=5)
+MAX_QUEUE_LENGTH = env.int('MAX_QUEUE_LENGTH', default=10000)
+
 # Recicla worker após N tarefas para liberar memória e conexões de banco de dados.
 # Cada worker filho é substituído após processar este número de tarefas.
 CELERY_WORKER_MAX_TASKS_PER_CHILD = env.int('CELERY_WORKER_MAX_TASKS_PER_CHILD', default=100)
