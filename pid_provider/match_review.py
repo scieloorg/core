@@ -8,7 +8,7 @@ XML foi convertido do HTML do site clássico. Ex., em Psicologia USP (scl e psi)
 - v18n2-a01: tem título e nenhum autor em scl, e autor e nenhum título em psi.
 
 A nota é recalculada sem os dados que não servem para comparar, somente se os
-dois documentos estão no mesmo lugar do mesmo fascículo (ver is_same_location_in_issue).
+dois documentos estão na mesma posição do mesmo fascículo (ver is_same_position_in_issue).
 """
 
 BODY_LABEL = "body_fragment"
@@ -36,29 +36,29 @@ def get_order(pid_v2):
         return pid_v2[-ORDER_LENGTH:]
 
 
-def is_same_issue(registered, input_place):
+def is_same_issue(registered, input_position):
     """
     Indica se os documentos são do mesmo ano, volume, número e suplemento.
     Sem volume e sem número (ex.: ahead of print), não há fascículo.
     """
-    if not (input_place["volume"] or input_place["number"]):
+    if not (input_position["volume"] or input_position["number"]):
         return False
     return all(
-        (getattr(registered, field) or None) == (input_place[field] or None)
+        (getattr(registered, field) or None) == (input_position[field] or None)
         for field in ISSUE_FIELDS
     )
 
 
-def is_same_location_in_issue(registered, input_data):
+def is_same_position_in_issue(registered, input_data):
     """
     Indica se os documentos são do mesmo fascículo e, nele, têm a mesma página
     inicial, o mesmo elocation-id ou a mesma ordem (final do pid v2)
     """
-    input_place = input_data.get("place")
-    if not input_place or not is_same_issue(registered, input_place):
+    input_position = input_data.get("position")
+    if not input_position or not is_same_issue(registered, input_position):
         return False
     if any(
-        input_place[field] and getattr(registered, field) == input_place[field]
+        input_position[field] and getattr(registered, field) == input_position[field]
         for field in PAGE_FIELDS
     ):
         return True
@@ -162,10 +162,10 @@ def review_match(response, registered, registered_data, input_data):
     presentes nos dois documentos continuam valendo.
 
     Retorna o mesmo resultado, se não há o que desconsiderar ou se os
-    documentos não estão no mesmo lugar do mesmo fascículo.
+    documentos não estão na mesma posição do mesmo fascículo.
     """
     labels = get_labels_to_ignore(response, registered_data, input_data)
-    if not labels or not is_same_location_in_issue(registered, input_data):
+    if not labels or not is_same_position_in_issue(registered, input_data):
         return response
     return recalculate_score_excluding_fields(response, labels)
 
