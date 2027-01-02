@@ -63,7 +63,13 @@ class ExtractClassicSectionTest(TestCase):
     def assertOnlyContent(self, section):
         self.assertIn("Los artículos deberán ser inéditos", section)
         self.assertIn("Normas para el envío", section)
-        for outside in ("ISSN", "INSTRUCCIONES A LOS AUTORES", "Cuerpo editorial", "Lima", "track()"):
+        for outside in (
+            "ISSN",
+            "INSTRUCCIONES A LOS AUTORES",
+            "Cuerpo editorial",
+            "Lima",
+            "track()",
+        ):
             self.assertNotIn(outside, section)
 
     def test_standard_page(self):
@@ -183,7 +189,9 @@ class FakeSession:
     def __init__(self, responses):
         self.responses = responses
         self.calls = []
-        self.cookies = type("FakeCookies", (), {"jar": [], "set": lambda *args, **kwargs: None})()
+        self.cookies = type(
+            "FakeCookies", (), {"jar": [], "set": lambda *args, **kwargs: None}
+        )()
 
     def __enter__(self):
         return self
@@ -241,10 +249,13 @@ class FetchClassicWebsitePageHTMLTest(TestCase):
         )
 
     def test_base_url_overrides_the_collection_domain(self):
-        session = self.collect({"e": b"<html>Normas</html>"}, base_url="https://classic.example.org/")
+        session = self.collect(
+            {"e": b"<html>Normas</html>"}, base_url="https://classic.example.org/"
+        )
 
         self.assertEqual(
-            "https://classic.example.org/revistas/apuntes/einstruc.htm", session.calls[0]
+            "https://classic.example.org/revistas/apuntes/einstruc.htm",
+            session.calls[0],
         )
 
     def test_bunny_challenge_is_replaced_by_the_page(self):
@@ -259,17 +270,25 @@ class FetchClassicWebsitePageHTMLTest(TestCase):
                 }
             )
 
-        self.assertIn("https://www.scielo.org.pe/.bunny-shield/verify-pow", session.calls)
+        self.assertIn(
+            "https://www.scielo.org.pe/.bunny-shield/verify-pow", session.calls
+        )
         obj = self.get("es")
         self.assertEqual(choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK, obj.status)
         self.assertEqual("<html>Normas</html>", obj.raw_html)
 
     def test_all_languages_are_collected(self):
         session = self.collect(
-            {"e": b"<html>Normas</html>", "p": b"<html>Normas pt</html>", "i": b"<html>Rules</html>"}
+            {
+                "e": b"<html>Normas</html>",
+                "p": b"<html>Normas pt</html>",
+                "i": b"<html>Rules</html>",
+            }
         )
 
-        self.assertEqual([instruc_url("e"), instruc_url("p"), instruc_url("i")], session.calls)
+        self.assertEqual(
+            [instruc_url("e"), instruc_url("p"), instruc_url("i")], session.calls
+        )
         self.assertEqual(3, AuthorInstructionsHTML.objects.count())
         for language, raw_html in (
             ("es", "<html>Normas</html>"),
@@ -305,23 +324,33 @@ class FetchClassicWebsitePageHTMLTest(TestCase):
     def test_missing_language_does_not_affect_others(self):
         self.collect({"p": b"<html>Normas</html>"})
 
-        self.assertEqual(choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK, self.get("pt").status)
+        self.assertEqual(
+            choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK, self.get("pt").status
+        )
         self.assertEqual(instruc_url("p"), self.get("pt").source_url)
         for language in ("es", "en"):
             obj = self.get(language)
-            self.assertEqual(choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_NOT_FOUND, obj.status)
+            self.assertEqual(
+                choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_NOT_FOUND, obj.status
+            )
             self.assertEqual(404, obj.http_status)
             self.assertIsNone(obj.raw_html)
 
     def test_status_is_computed_per_language(self):
         self.collect({"e": 403, "p": b"   ", "i": 500})
 
-        self.assertEqual(choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_ERROR, self.get("es").status)
+        self.assertEqual(
+            choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_ERROR, self.get("es").status
+        )
         self.assertEqual(403, self.get("es").http_status)
         self.assertEqual(instruc_url("e"), self.get("es").source_url)
-        self.assertEqual(choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_ERROR, self.get("pt").status)
+        self.assertEqual(
+            choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_ERROR, self.get("pt").status
+        )
         self.assertEqual(200, self.get("pt").http_status)
-        self.assertEqual(choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_ERROR, self.get("en").status)
+        self.assertEqual(
+            choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_ERROR, self.get("en").status
+        )
         self.assertEqual(500, self.get("en").http_status)
 
     def test_http_is_kept_for_next_languages(self):
@@ -349,14 +378,22 @@ class FetchClassicWebsitePageHTMLTest(TestCase):
     def test_timeout_does_not_switch_protocol(self):
         session = self.collect({"e": Timeout("timed out"), "p": b"<html>pt</html>"})
 
-        self.assertEqual([instruc_url("e"), instruc_url("p"), instruc_url("i")], session.calls)
-        self.assertEqual(choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_ERROR, self.get("es").status)
+        self.assertEqual(
+            [instruc_url("e"), instruc_url("p"), instruc_url("i")], session.calls
+        )
+        self.assertEqual(
+            choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_ERROR, self.get("es").status
+        )
         self.assertIsNone(self.get("es").http_status)
         self.assertEqual(instruc_url("e"), self.get("es").source_url)
-        self.assertEqual(choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK, self.get("pt").status)
+        self.assertEqual(
+            choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK, self.get("pt").status
+        )
 
     def test_source_url_follows_redirect(self):
-        self.collect({"e": FakeResponse(instruc_url("e", "http"), content=b"<html>es</html>")})
+        self.collect(
+            {"e": FakeResponse(instruc_url("e", "http"), content=b"<html>es</html>")}
+        )
 
         self.assertEqual(instruc_url("e", "http"), self.get("es").source_url)
 
@@ -367,7 +404,9 @@ class FetchClassicWebsitePageHTMLTest(TestCase):
         self.assertEqual(choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_ERROR, obj.status)
         self.assertIsNone(obj.http_status)
         self.assertEqual(instruc_url("e"), obj.source_url)
-        self.assertEqual(choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK, self.get("pt").status)
+        self.assertEqual(
+            choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_OK, self.get("pt").status
+        )
 
     def test_decode_latin1_html(self):
         self.collect({"e": "<html>Envío de artículos</html>".encode("latin-1")})
@@ -384,7 +423,9 @@ class FetchClassicWebsitePageHTMLTest(TestCase):
 
         obj = self.get("es")
         self.assertEqual("<html>Normas</html>", obj.raw_html)
-        self.assertEqual(hashlib.sha256(b"<html>Normas</html>").hexdigest(), obj.content_hash)
+        self.assertEqual(
+            hashlib.sha256(b"<html>Normas</html>").hexdigest(), obj.content_hash
+        )
 
     def test_same_content_updates_only_fetched_at(self):
         self.collect({"e": b"<html>Normas</html>"})
@@ -405,14 +446,18 @@ class FetchClassicWebsitePageHTMLTest(TestCase):
 
         obj = self.get("es")
         self.assertEqual("<html>Nuevas normas</html>", obj.raw_html)
-        self.assertEqual(hashlib.sha256(b"<html>Nuevas normas</html>").hexdigest(), obj.content_hash)
+        self.assertEqual(
+            hashlib.sha256(b"<html>Nuevas normas</html>").hexdigest(), obj.content_hash
+        )
 
     def test_failure_keeps_previous_raw_html(self):
         self.collect({"e": b"<html>Normas</html>"})
         self.collect({})
 
         obj = self.get("es")
-        self.assertEqual(choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_NOT_FOUND, obj.status)
+        self.assertEqual(
+            choices.CLASSIC_WEBSITE_PAGE_FETCH_STATUS_NOT_FOUND, obj.status
+        )
         self.assertEqual("<html>Normas</html>", obj.raw_html)
 
 
@@ -447,7 +492,6 @@ class GetExtractedHTMLTest(TestCase):
             "<p>Normas</p>",
             AuthorInstructionsHTML.get_extracted_html(self.scielo_journal, "en"),
         )
-
 
     def test_html_is_sanitized(self):
         AuthorInstructionsHTML.objects.filter(language="es").update(
@@ -485,7 +529,9 @@ class CollectClassicWebsitePageHTMLTest(TestCase):
         )
 
     def test_exclude_collections(self):
-        self.assertEqual({"mex"}, self.acrons(exclude_collection_acron_list=["arg", "scl"]))
+        self.assertEqual(
+            {"mex"}, self.acrons(exclude_collection_acron_list=["arg", "scl"])
+        )
 
     def test_include_and_exclude_collections(self):
         self.assertEqual(
