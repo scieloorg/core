@@ -410,7 +410,7 @@ class ArticleIteratorBuilder:
             collection_acron_list=["scl"],
         )
         for kwargs in builder.from_pid_provider(proc_status_list=["todo"]):
-            task_process_article_pipeline.delay(**kwargs)
+            task_process_article_pipeline.apply_async(kwargs=kwargs)
     """
 
     def __init__(
