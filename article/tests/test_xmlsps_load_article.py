@@ -537,9 +537,7 @@ class LoadArticleFromXMLTest(XMLToArticleTestCase):
         self.assertNotIn("failed_attributes", self.article.errors or {})
         self.assertTrue(self.article.valid)
         self.assertEqual(self.article.data_status, choices.DATA_STATUS_COMPLETED)
-        self.assertEqual(
-            self.article.pp_xml.proc_status, pp_choices.PPXML_STATUS_DONE
-        )
+        self.assertEqual(self.article.pp_xml.proc_status, pp_choices.PPXML_STATUS_DONE)
 
     def test_pids(self):
         self.assertEqual(self.article.pid_v3, EXPECTED_PID_V3)
@@ -550,9 +548,7 @@ class LoadArticleFromXMLTest(XMLToArticleTestCase):
         # (não é um dado nativo do XML), então não é verificado aqui; só se
         # exige que exista e que não seja outro identificador.
         self.assertTrue(self.article.sps_pkg_name)
-        self.assertNotIn(
-            self.article.sps_pkg_name, (EXPECTED_PID_V3, EXPECTED_PID_V2)
-        )
+        self.assertNotIn(self.article.sps_pkg_name, (EXPECTED_PID_V3, EXPECTED_PID_V2))
 
     def test_article_type(self):
         self.assertEqual(self.article.article_type, EXPECTED_ARTICLE_TYPE)
@@ -709,11 +705,7 @@ class LoadArticleFromXMLTest(XMLToArticleTestCase):
 
     def test_contrib_person_with_multiple_affiliations(self):
         # um ContribPerson por afiliação do autor
-        got = {
-            item[4]
-            for item in self.get_contrib_persons()
-            if item[1] == "Silva"
-        }
+        got = {item[4] for item in self.get_contrib_persons() if item[1] == "Silva"}
         self.assertEqual(
             got,
             {"Universidade de São Paulo", "Universidade Federal do Rio de Janeiro"},
@@ -809,7 +801,9 @@ class ReloadArticleFromXMLTest(XMLToArticleTestCase):
         def snapshot(article):
             return {
                 "contrib_persons": article.contrib_persons.count(),
-                "contrib_collabs": ContribCollab.objects.filter(article=article).count(),
+                "contrib_collabs": ContribCollab.objects.filter(
+                    article=article
+                ).count(),
                 "affiliations": ArticleAffiliation.objects.filter(
                     article=article
                 ).count(),
@@ -888,9 +882,9 @@ class LoadArticleXMLVariationsTest(XMLToArticleTestCase):
         for i in range(2):
             with self.subTest(load=i):
                 article = load_article(self.user, pp_xml=pp_xml)
-                got = ArticleAffiliation.objects.filter(
-                    article=article
-                ).values_list("raw_level_1", "raw_country_name")
+                got = ArticleAffiliation.objects.filter(article=article).values_list(
+                    "raw_level_1", "raw_country_name"
+                )
                 self.assertCountEqual(got, expected)
                 self.assertEqual(
                     article.contrib_persons.get(
@@ -972,8 +966,7 @@ class LoadArticleXMLVariationsTest(XMLToArticleTestCase):
     def test_incomplete_received_date_makes_interval_estimated(self):
         xml = replace_once(
             XML,
-            '<date date-type="received">\n'
-            "          <day>01</day>\n",
+            '<date date-type="received">\n' "          <day>01</day>\n",
             '<date date-type="received">\n',
         )
         article = self.load(xml)
@@ -1003,9 +996,7 @@ class LoadArticleXMLVariationsTest(XMLToArticleTestCase):
             article.data_availability_status,
             choices.DATA_AVAILABILITY_STATUS_INVALID,
         )
-        self.assertEqual(
-            article.invalid_data_availability_status, "not-a-valid-status"
-        )
+        self.assertEqual(article.invalid_data_availability_status, "not-a-valid-status")
 
     def test_data_availability_other_valid_value(self):
         xml = XML.replace(
@@ -1090,7 +1081,9 @@ class LoadArticleXMLVariationsTest(XMLToArticleTestCase):
         self.assertFalse(article.fundings.exists())
 
     def test_related_article_points_to_existing_article_with_that_doi(self):
-        corrected = Article.objects.create(pid_v3="CorrectedArticlePidV3XX", creator=self.user)
+        corrected = Article.objects.create(
+            pid_v3="CorrectedArticlePidV3XX", creator=self.user
+        )
         corrected.doi.add(
             DOI.objects.create(value="10.1590/1234-5678.2023.0001", creator=self.user)
         )
