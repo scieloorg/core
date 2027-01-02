@@ -121,7 +121,9 @@ class AMHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
         self.offset = offset or 0
         self.max_consecutive_errors = max_consecutive_errors
         self.record_type = record_type
-        self.base_url = f"https://articlemeta.scielo.org/api/v1/{self.record_type}/identifiers"
+        self.base_url = (
+            f"https://articlemeta.scielo.org/api/v1/{self.record_type}/identifiers"
+        )
         self.collection_acron = collection_acron
         self.from_date = from_date or "1997-01-01"
         self.until_date = until_date or datetime.utcnow().isoformat()[:10]
@@ -280,11 +282,15 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
     """
     Harvester para coletar documentos do OPAC.
 
-    Um erro numa página é registrado e a coleta segue para a página
-    seguinte. Só a falha da primeira página buscada encerra a coleta,
-    porque sem ela não se sabe o total de páginas; essa falha também é
-    registrada.
+    Se uma página falha, a coleta segue para a seguinte e busca a que
+    falhou de novo no fim; se falhar outra vez, o erro é registrado. Só a
+    falha da primeira página buscada encerra a coleta, porque sem ela não se
+    sabe o total de páginas; essa falha também é registrada.
     """
+
+    # tempo mínimo (segundos) para buscar de novo uma página que falhou: o
+    # OPAC leva até 30 s para responder às páginas mais lentas
+    RETRY_TIMEOUT = 60
 
     def __init__(
         self,
@@ -321,6 +327,12 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
         # repetiria a página (o filtro é inclusivo) ou pularia documentos
         # com o mesmo updated.
         self.page = 1
+        # total de páginas da janela, conhecido pela primeira resposta; vai
+        # no checkpoint para que a continuação, se falhar a primeira página
+        # que buscar, registre o erro e siga para as páginas seguintes
+        self.total_pages = None
+        # páginas que falharam, a buscar de novo no fim; também vão no checkpoint
+        self.failed_pages = []
         self.domain = domain
         self.collection_acron = collection_acron
         # Datas e corte do counter_dict v2:
@@ -337,9 +349,7 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
         # excluiria os documentos atualizados no próprio dia.
         # Truncada em segundos: documentos atualizados na fração de segundo
         # final ficam para a próxima coleta.
-        self.until_date = until_date or datetime.utcnow().isoformat(
-            timespec="seconds"
-        )
+        self.until_date = until_date or datetime.utcnow().isoformat(timespec="seconds")
         self.limit = limit or 100
         self.timeout = timeout or 5
         self.verify = verify
@@ -367,9 +377,11 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
                 - source_type: 'opac'
                 - metadata: Metadados adicionais do documento
         """
-        total_pages = None
+        yield from self._harvest_pages()
+        if not self.stopped:
+            yield from self._harvest_failed_pages()
 
-        # Constrói URL
+    def _page_url(self, page):
         params = {
             "begin_date": self.from_date,
             "end_date": self.until_date,
@@ -377,89 +389,123 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
         }
         if self.journal:
             params["journal"] = self.journal
-        main_url = f"{self.domain}/api/v2/counter_dict?{urlencode(params)}"
+        params["page"] = page
+        return f"{self.domain}/api/v2/counter_dict?{urlencode(params)}"
 
-        while True:
+    def _fetch_page(self, page, timeout):
+        url = self._page_url(page)
+        logging.info(f"Fetching OPAC documents from: {url}")
+        # verify=False é necessário para evitar erros de SSL em ambientes
+        # onde o certificado do OPAC não é reconhecido
+        return fetch_data(url, json=True, timeout=timeout, verify=self.verify)
+
+    def _has_next_page(self):
+        if self.stop and self.page > self.stop:
+            return False
+        return not self.total_pages or self.page <= self.total_pages
+
+    def _harvest_pages(self):
+        """
+        Percorre as páginas em ordem. A página que falha vai para
+        ``failed_pages``, para ser buscada de novo no fim.
+        """
+        while self._has_next_page():
             if self._must_stop():
                 return
             page = self.page
-            url = f"{main_url}&page={page}"
-            logging.info(f"Fetching OPAC documents from: {url}")
-
             try:
-                # verify=False é necessário para evitar erros de SSL em ambientes
-                # onde o certificado do OPAC não é reconhecido
-                response = fetch_data(
-                    url, json=True, timeout=self.timeout, verify=self.verify
-                )
+                response = self._fetch_page(page, self.timeout)
             except SoftTimeLimitExceeded:
                 raise
             except Exception as e:
-                if total_pages is None:
+                if not self.total_pages:
                     # sem a primeira página buscada não se sabe o total de
                     # páginas
                     self._register_error(
                         "Unable to fetch the first page: harvest stopped",
-                        url=url,
+                        url=self._page_url(page),
                         exception=e,
                         page=page,
                     )
-                    break
-                self._register_error(
-                    "Unable to fetch page", url=url, exception=e, page=page
-                )
-                response = None
+                    return
+                logging.warning(f"Page {page} will be fetched again at the end: {e}")
+                self.failed_pages.append(page)
+                self.page += 1
+                continue
 
-            if response is not None:
-                # Define total de páginas na primeira resposta
-                if total_pages is None:
-                    total_pages = response.get("pages", 0)
-                    logging.info(f"Total pages to process: {total_pages}")
+            # Define total de páginas na primeira resposta
+            if self.total_pages is None:
+                self.total_pages = response.get("pages", 0)
+                logging.info(f"Total pages to process: {self.total_pages}")
 
-                documents = response.get("documents") or []
+            if not response.get("documents") and (
+                not self.total_pages or page >= self.total_pages
+            ):
+                logging.info(f"No documents found on page {page}")
+                return
 
-                if not documents:
-                    if not total_pages or page >= total_pages:
-                        logging.info(f"No documents found on page {page}")
-                        break
-                    self._register_error(
-                        f"Page without documents (total pages: {total_pages})",
-                        url=url,
-                        page=page,
-                    )
-
-                for item in documents:
-                    try:
-                        document = self._build_document(item)
-                    except SoftTimeLimitExceeded:
-                        raise
-                    except Exception as e:
-                        self._register_error(
-                            "Unable to read document data",
-                            url=url,
-                            exception=e,
-                            page=page,
-                            item=item,
-                        )
-                        continue
-                    if document:
-                        yield document
-
+            yield from self._read_documents(response, page)
             # página concluída: todos os documentos já foram entregues
             self.page += 1
-            if self.stop and self.page > self.stop:
-                break
-            if total_pages and self.page > total_pages:
-                logging.info(f"Completed all {total_pages} pages")
-                break
-            if not total_pages and response is None:
-                break
+
+    def _harvest_failed_pages(self):
+        """
+        Busca de novo, uma vez e com mais tempo (``RETRY_TIMEOUT``), as
+        páginas que falharam. Só a que falha outra vez é registrada como erro.
+        """
+        while self.failed_pages:
+            if self._must_stop():
+                return
+            page = self.failed_pages[0]
+            try:
+                response = self._fetch_page(page, max(self.timeout, self.RETRY_TIMEOUT))
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as e:
+                self._register_error(
+                    "Unable to fetch page",
+                    url=self._page_url(page),
+                    exception=e,
+                    page=page,
+                )
+            else:
+                yield from self._read_documents(response, page)
+            self.failed_pages.pop(0)
+
+    def _read_documents(self, response, page):
+        """Retorna os documentos da página, registrando os que têm problema."""
+        url = self._page_url(page)
+        documents = response.get("documents") or []
+        if not documents:
+            self._register_error(
+                f"Page without documents (total pages: {self.total_pages})",
+                url=url,
+                page=page,
+            )
+        for item in documents:
+            try:
+                document = self._build_document(item)
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as e:
+                self._register_error(
+                    "Unable to read document data",
+                    url=url,
+                    exception=e,
+                    page=page,
+                    item=item,
+                )
+                continue
+            if document:
+                yield document
 
     def _checkpoint(self):
         return {
             "from_date": self.from_date,
             "until_date": self.until_date,
             "page": self.page,
+            "total_pages": self.total_pages,
+            "failed_pages": list(self.failed_pages),
         }
 
     def resume(self, state):
@@ -467,6 +513,8 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
         self.from_date = state.get("from_date") or self.from_date
         self.until_date = state.get("until_date") or self.until_date
         self.page = state.get("page") or 1
+        self.total_pages = state.get("total_pages")
+        self.failed_pages = list(state.get("failed_pages") or [])
 
     def _build_document(self, item):
         pid_v3 = item.get("aid") or item.get("pid_v3")
@@ -534,10 +582,7 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
             return None
 
         try:
-            return datetime.fromisoformat(date_str).isoformat(
-                timespec="microseconds"
-            )
+            return datetime.fromisoformat(date_str).isoformat(timespec="microseconds")
         except (ValueError, TypeError) as e:
             logging.warning(f"Failed to parse ISO date '{date_str}': {e}")
             return None
-

@@ -1,0 +1,16 @@
+{% extends "wagtailadmin/base.html" %}
+{% load i18n %}
+{% block titletag %}{% trans "Resume execution" %}{% endblock %}
+{% block content %}
+    {% trans "Resume execution" as title %}
+    {% include "wagtailadmin/shared/header.html" with title=title subtitle=execution.name icon="tasks" %}
+    <div class="nice-padding">
+        <p>{% trans "Do you want to continue this execution from where it stopped? What has already been done won't be repeated." %}</p>
+        <p>{% trans "If a continuation is already waiting in the queue, only one of them will run." %}</p>
+        <form action="{% url 'tracker_resume_task' execution.pk %}" method="post">
+            {% csrf_token %}
+            <button type="submit" class="button">{% trans "Resume" %}</button>
+            <a href="{% url list_url_name %}" class="button button-secondary">{% trans "Cancel" %}</a>
+        </form>
+    </div>
+{% endblock %}

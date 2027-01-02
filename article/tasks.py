@@ -1,12 +1,14 @@
 import logging
 import sys
+from functools import partial
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.utils.translation import gettext_lazy as _
 
 from article import controller
 from article.controller import ArticleIteratorBuilder
-from article.models import Article, ArticleFormat, ArticleSource, AMArticle
+from article.models import AMArticle, Article, ArticleFormat, ArticleSource
 from article.report import unavailable_items
 from article.sources.preprint import harvest_preprints
 from article.sources.xmlsps import load_article
@@ -18,7 +20,12 @@ from core.utils.utils import _get_user
 from journal.models import Journal
 from pid_provider.models import PidProviderXML
 from researcher.models import ResearcherIdentifier
-from tracker.execution import start_resumable, task_options
+from tracker.execution import (
+    queue_is_full,
+    send_waiting_for_broker,
+    start_resumable,
+    task_options,
+)
 from tracker.models import UnexpectedEvent
 
 User = get_user_model()
@@ -53,7 +60,7 @@ def load_funding_data(user, file_path):
     controller.read_file(user, file_path)
 
 
-@celery_app.task(bind=True, name=_('load_preprints'))
+@celery_app.task(bind=True, name=_("load_preprints"))
 def load_preprint(self, user_id, oai_pmh_preprint_uri):
     """
     Coleta e carrega preprints de um endpoint OAI-PMH específico.
@@ -250,7 +257,11 @@ def transfer_license_statements_fk_to_article_license(
         instance.license = first.license
         if not instance.license and first.data:
             data = first.data
-            instance.license = License.create_or_update(user, license_type=data.get("license_type"), version=data.get("license_version"))
+            instance.license = License.create_or_update(
+                user,
+                license_type=data.get("license_type"),
+                version=data.get("license_version"),
+            )
 
         if not instance.license:
             continue
@@ -258,16 +269,14 @@ def transfer_license_statements_fk_to_article_license(
         articles_to_update.append(instance)
 
     if articles_to_update:
-        Article.objects.bulk_update(
-            articles_to_update, ["license", "updated_by"]
-        )
+        Article.objects.bulk_update(articles_to_update, ["license", "updated_by"])
 
 
 def get_researcher_identifier_unnormalized():
     """
     Retorna identificadores de e-mail que não seguem formato padrão RFC 5322.
 
-    Filtra objetos ResearcherIdentifier que possuem source_name="EMAIL" 
+    Filtra objetos ResearcherIdentifier que possuem source_name="EMAIL"
     mas cujo campo identifier não corresponde ao padrão de e-mail válido.
 
     Returns:
@@ -428,7 +437,7 @@ def task_export_articles_to_articlemeta(
                 "force_update": force_update,
                 "user_id": user_id,
                 "username": username,
-                "task_id": self.request.id if hasattr(self.request, 'id') else None,
+                "task_id": self.request.id if hasattr(self.request, "id") else None,
             },
         )
 
@@ -771,6 +780,22 @@ def task_recheck_article_availability(
         raise
 
 
+def _send_to_pipeline(task_exec, item, kwargs):
+    """
+    Envia um artigo ao pipeline, esperando o broker se estiver fora do ar. Um
+    problema com o artigo é registrado em ``task_exec`` e não interrompe o laço.
+    """
+    with task_exec.recording_errors(item=item):
+        send_waiting_for_broker(
+            task_process_article_pipeline.apply_async,
+            on_recovery=task_exec.add_event,
+            kwargs=kwargs,
+            # sem isso, a mensagem leva os parâmetros duas vezes
+            kwargsrepr=item,
+        )
+        task_exec.total_processed += 1
+
+
 @celery_app.task(**task_options())
 def task_harvest_articles(
     self,
@@ -801,10 +826,15 @@ def task_harvest_articles(
       continua.
     - Retomável (ver ``tracker.execution.resumable``): ao passar do
       orçamento de tempo, a coleta para entre duas páginas, grava o ponto de
-      parada de cada harvester (``checkpoint["harvest"]``) e agenda a
+      parada de cada harvester (``checkpoint["harvest"]``) no
+      ``TaskTracker`` e agenda a
       continuação, ligada a esta execução (``parent_execution_id``). O
       ``SoftTimeLimitExceeded`` também gera continuação, a partir da última
       página completa.
+    - Se o broker (Redis) ficar fora do ar, a coleta espera ele voltar; se
+      demorar demais, é interrompida na página em curso, sem perdê-la.
+    - Se a fila do pipeline estiver cheia (``MAX_QUEUE_LENGTH``), a coleta
+      para entre duas páginas e a continuação vai para o fim da fila.
     - Se a execução for interrompida (inclusive pela recusa da
       continuação), o erro também vai para ``UnexpectedEvent`` e segue
       adiante.
@@ -840,6 +870,9 @@ def task_harvest_articles(
                 checkpoint=resumption.state.get("harvest"),
             )
             resumption.keep("harvest", builder.get_checkpoint)
+            resumption.stop_when(
+                "queue_full", partial(queue_is_full, task_process_article_pipeline)
+            )
 
             for item_kwargs in builder.from_harvest():
                 if item_kwargs is None:
@@ -847,9 +880,7 @@ def task_harvest_articles(
                 document = (
                     f"{item_kwargs.get('collection_acron')} {item_kwargs.get('pid')}"
                 )
-                with task_exec.recording_errors(item=document):
-                    task_process_article_pipeline.delay(**item_kwargs, **common_kwargs)
-                    task_exec.total_processed += 1
+                _send_to_pipeline(task_exec, document, {**item_kwargs, **common_kwargs})
                 resumption.step()
 
             resumption.finish()
@@ -864,7 +895,7 @@ def task_harvest_articles(
         raise
 
 
-@celery_app.task(bind=True)
+@celery_app.task(**task_options())
 def task_dispatch_articles(
     self,
     username=None,
@@ -889,77 +920,73 @@ def task_dispatch_articles(
     article_source_status_list=None,
     # --- timeout (segundos) para baixar XML e verificar disponibilidade ---
     timeout=None,
+    # --- retomada ---
+    checkpoint=None,
+    parent_execution_id=None,
 ):
-    item = ""
-    params = {
-        "collection_acron_list": collection_acron_list,
-        "journal_acron_list": journal_acron_list,
-        "from_pub_year": from_pub_year,
-        "until_pub_year": until_pub_year,
-        "from_date": from_date,
-        "until_date": until_date,
-        "force_update": force_update,
-        "export_to_articlemeta": export_to_articlemeta,
-        "auto_solve_pid_conflict": auto_solve_pid_conflict,
-        "proc_status_list": proc_status_list,
-        "data_status_list": data_status_list,
-        "failed_attribute_list": failed_attribute_list,
-        "article_source_status_list": article_source_status_list,
-        "timeout": timeout,
-    }
+    """
+    Despacha os artigos pendentes (ArticleSource, PidProviderXML e Article)
+    para ``task_process_article_pipeline``.
 
+    Retomável, como ``task_harvest_articles``: se a fila do pipeline estiver
+    cheia (``MAX_QUEUE_LENGTH``) ou ao passar do orçamento de tempo, para e
+    agenda a continuação. Os status gravados no banco dizem o que falta; o
+    checkpoint guarda só a etapa e o último id despachado (ver
+    ``ArticleIteratorBuilder.from_pending``).
+    """
+    item = "-".join((collection_acron_list or []) + (journal_acron_list or []))
+    task_exec, resumption = start_resumable(self, locals(), item=item, reraise=True)
     try:
-        items = (collection_acron_list or []) + (journal_acron_list or [])
-        item = "-".join(items)
-        user = _get_user(self.request, username=username, user_id=user_id)
+        with resumption.running():
+            user = _get_user(self.request, username=username, user_id=user_id)
 
-        common_kwargs = {
-            "user_id": user.id,
-            "username": user.username,
-            "force_update": force_update,
-            "export_to_articlemeta": export_to_articlemeta,
-            "auto_solve_pid_conflict": auto_solve_pid_conflict,
-            "timeout": timeout,
-        }
+            common_kwargs = {
+                "user_id": user.id,
+                "username": user.username,
+                "force_update": force_update,
+                "export_to_articlemeta": export_to_articlemeta,
+                "auto_solve_pid_conflict": auto_solve_pid_conflict,
+                "timeout": timeout,
+            }
 
-        builder = ArticleIteratorBuilder(
-            user=user,
-            collection_acron_list=collection_acron_list,
-            journal_acron_list=journal_acron_list,
-            from_pub_year=from_pub_year,
-            until_pub_year=until_pub_year,
-            from_date=from_date,
-            until_date=until_date,
-            force_update=force_update,
-        )
+            builder = ArticleIteratorBuilder(
+                user=user,
+                collection_acron_list=collection_acron_list,
+                journal_acron_list=journal_acron_list,
+                from_pub_year=from_pub_year,
+                until_pub_year=until_pub_year,
+                from_date=from_date,
+                until_date=until_date,
+                force_update=force_update,
+                should_stop=resumption.should_stop,
+                checkpoint=resumption.state.get("dispatch"),
+            )
+            resumption.keep("dispatch", partial(getattr, builder, "checkpoint"))
+            resumption.stop_when(
+                "queue_full",
+                partial(queue_is_full, task_process_article_pipeline),
+                every=settings.RESUMABLE_TASK_PROGRESS_INTERVAL,
+            )
 
-        item_iterators = (
-            builder.from_article_source(
-                article_source_status_list=article_source_status_list
-            ),
-            builder.from_pid_provider(proc_status_list=proc_status_list),
-            builder.from_article(
+            for item_kwargs in builder.from_pending(
+                article_source_status_list=article_source_status_list,
+                proc_status_list=proc_status_list,
                 data_status_list=data_status_list,
                 failed_attribute_list=failed_attribute_list,
-            ),
-        )
+            ):
+                _send_to_pipeline(
+                    task_exec, str(item_kwargs), {**item_kwargs, **common_kwargs}
+                )
+                resumption.step()
 
-        for item_iterator in item_iterators:
-            if not item_iterator:
-                continue
-            for item_kwargs in item_iterator:
-                if item_kwargs is None:
-                    continue
-                task_process_article_pipeline.delay(**item_kwargs, **common_kwargs)
-
+            resumption.finish()
     except Exception as e:
-        exc_type, exc_value, exc_traceback = sys.exc_info()
         UnexpectedEvent.create(
             action="task_dispatch_articles",
             item=item,
             exception=e,
-            exc_traceback=exc_traceback,
-            detail=params,
+            exc_traceback=e.__traceback__,
+            detail={**resumption.kwargs, "progress": resumption.progress()},
         )
         raise
 
@@ -1053,7 +1080,9 @@ def _process_article_in_collection(
         )
 
 
-@celery_app.task(bind=True)
+# compression: há uma mensagem por artigo; comprimida, ocupa metade do espaço
+# na memória do Redis
+@celery_app.task(bind=True, compression="gzip")
 def task_process_article_pipeline(
     self,
     # Entrada para fluxo A (XML URL → ArticleSource → PidProviderXML)
@@ -1086,7 +1115,9 @@ def task_process_article_pipeline(
             article_source = ArticleSource.objects.get(id=article_source_id)
         elif xml_url:
             if not collection_acron:
-                raise ValueError("collection_acron is required when xml_url is provided")
+                raise ValueError(
+                    "collection_acron is required when xml_url is provided"
+                )
             if not pid:
                 raise ValueError("pid is required when xml_url is provided")
             article_source = ArticleSource.create_or_update(
@@ -1112,9 +1143,9 @@ def task_process_article_pipeline(
                 "article_source_id, pp_xml_id or pid_v3."
             )
 
-        pp_xml = PidProviderXML.objects.select_related(
-            "current_version"
-        ).get(id=pp_xml_id)
+        pp_xml = PidProviderXML.objects.select_related("current_version").get(
+            id=pp_xml_id
+        )
         unexpected_event_item = str(pp_xml)
 
         article = load_article(user, pp_xml=pp_xml)
@@ -1156,7 +1187,9 @@ def task_process_article_pipeline(
 
 
 @celery_app.task(bind=True)
-def task_create_article_visual_counts(self, user_id=None, username=None, article_id=None):
+def task_create_article_visual_counts(
+    self, user_id=None, username=None, article_id=None
+):
     """
     Preenche os totais visuais dos artigos já carregados que têm XML.
     """
@@ -1165,9 +1198,7 @@ def task_create_article_visual_counts(self, user_id=None, username=None, article
     if article_id:
         articles = articles.filter(pk=article_id)
     for article in articles.iterator():
-        logging.info(
-            f"Starting visual counts for article id={article.pk} ({article})"
-        )
+        logging.info(f"Starting visual counts for article id={article.pk} ({article})")
         try:
             article.create_or_update_article_visual_counts(user)
         except Exception as e:
@@ -1179,4 +1210,3 @@ def task_create_article_visual_counts(self, user_id=None, username=None, article
                 exc_traceback=exc_traceback,
                 detail={"article_id": article.id},
             )
-

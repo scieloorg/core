@@ -1,10 +1,15 @@
+from django.urls import path, reverse
 from django.utils.translation import gettext_lazy as _
+from wagtail import hooks
+from wagtail.admin.widgets import Button
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSet, SnippetViewSetGroup
 
 from config.menu import get_menu_order
 
+from .execution.recovery import resumable_executions
 from .models import Hello, TaskTracker, UnexpectedEvent
+from .views import resume_task
 
 
 class UnexpectedEventModelAdmin(SnippetViewSet):
@@ -22,9 +27,12 @@ class UnexpectedEventModelAdmin(SnippetViewSet):
         "exception_type",
         "exception_msg",
         "created",
-        "updated"
+        "updated",
     )
-    list_filter = ("action", "exception_type", )
+    list_filter = (
+        "action",
+        "exception_type",
+    )
     search_fields = (
         "exception_msg",
         "detail",
@@ -58,7 +66,10 @@ class HelloModelAdmin(SnippetViewSet):
         "traceback",
         "created",
     )
-    list_filter = ("status", "exception_type",)
+    list_filter = (
+        "status",
+        "exception_type",
+    )
     search_fields = (
         "exception_msg",
         "detail",
@@ -115,3 +126,30 @@ class UnexpectedEventModelAdminGroup(SnippetViewSetGroup):
 
 
 register_snippet(UnexpectedEventModelAdminGroup)
+
+
+@hooks.register("register_admin_urls")
+def register_resume_task_url():
+    return [
+        path(
+            "tracker/tasktracker/<int:pk>/resume/",
+            resume_task,
+            name="tracker_resume_task",
+        ),
+    ]
+
+
+@hooks.register("register_snippet_listing_buttons")
+def resume_task_button(snippet, user, next_url=None):
+    if (
+        isinstance(snippet, TaskTracker)
+        and snippet.checkpoint
+        and user.has_perm("tracker.change_tasktracker")
+        and resumable_executions().filter(pk=snippet.pk).exists()
+    ):
+        yield Button(
+            _("Resume"),
+            reverse("tracker_resume_task", args=[snippet.pk]),
+            priority=1,
+            icon_name="resubmit",
+        )

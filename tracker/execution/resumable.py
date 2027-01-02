@@ -11,13 +11,21 @@ Retomada de tasks longas após interrupção.
   parada com ``keep``.
 - O ponto de parada (``checkpoint``) guarda o que falta: a lista dos itens
   ainda não processados e o estado necessário para continuar. A
-  continuação recebe o checkpoint e pula a preparação (``pending``), que já
+  continuação lê o checkpoint e pula a preparação (``pending``), que já
   foi feita; assim também não agenda de novo itens que já estão na fila.
 - A continuação é a mesma task, agendada com os mesmos parâmetros mais
-  ``checkpoint`` e ``parent_execution_id`` (o ``TaskTracker`` da execução
-  que parou). A execução que parou fica com o status "continued".
+  ``parent_execution_id`` (o ``TaskTracker`` da execução que parou, de onde
+  ela lê o checkpoint; assim ele fica só no Postgres, sem ocupar o broker).
+  O parâmetro ``checkpoint`` serve para informar outro ponto de partida. A
+  execução que parou fica com o status "continued".
+- Uma execução interrompida pode ser retomada depois, manualmente ou por uma
+  task periódica (ver ``tracker.execution.recovery``).
 - O ``SoftTimeLimitExceeded`` também gera continuação, a partir do último
   item concluído (o item em curso é refeito).
+- Além do orçamento de tempo, a task pode informar outras condições de
+  parada com ``stop_when`` (ex.: a fila que ela alimenta está cheia). A
+  continuação vai para o fim da fila e só começa quando as mensagens à sua
+  frente forem consumidas, sem ocupar um worker durante a espera.
 - A continuação é recusada (a execução fica interrompida, com o motivo) se
   o checkpoint não mudou desde o recebido (refazer os mesmos itens não é
   avanço) ou se passou de
@@ -42,11 +50,13 @@ Uso::
 import copy
 import inspect
 import time
+import uuid
 from contextlib import contextmanager
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 
+from tracker.execution.dispatch import send_waiting_for_broker
 from tracker.execution.record import TaskExecution
 
 # parâmetros acrescentados pela continuação; não fazem parte da chamada original
@@ -57,6 +67,9 @@ class NotProgressingError(Exception): ...
 
 
 class MaxContinuationsError(Exception): ...
+
+
+class MissingCheckpointError(Exception): ...
 
 
 def time_budget():
@@ -127,6 +140,9 @@ class Resumption:
         self._cursors = {}
         # chave do estado -> função que devolve o ponto de parada
         self._sources = {}
+        # motivo da parada -> (função que diz se é hora de parar, a cada
+        # quantos passos consultá-la)
+        self._stop_conditions = {}
 
     @property
     def resuming(self):
@@ -138,10 +154,33 @@ class Resumption:
         return self.stopped_by is not None
 
     def should_stop(self):
-        """True (e a execução fica parada) se passou do orçamento de tempo."""
-        if not self.stopped and self._clock() > self.deadline:
+        """
+        True (e a execução fica parada) se passou do orçamento de tempo ou
+        se ocorreu uma das condições de ``stop_when``. Estas só valem depois
+        de algum passo concluído, para que cada execução sempre avance.
+        """
+        if self.stopped:
+            return True
+        if self._clock() > self.deadline:
             self.stopped_by = "time_budget"
+        elif self.done:
+            self.stopped_by = next(
+                (
+                    reason
+                    for reason, (condition, every) in self._stop_conditions.items()
+                    if self.done % every == 0 and condition()
+                ),
+                None,
+            )
         return self.stopped
+
+    def stop_when(self, reason, condition, every=1):
+        """
+        Se ``condition()`` for True, a execução para por ``reason`` e agenda a
+        continuação. É consultada em ``should_stop``, a cada ``every`` passos
+        concluídos (aumente se a consulta custar caro, ex.: ao broker).
+        """
+        self._stop_conditions[reason] = (condition, every)
 
     def step(self):
         """Conta um passo concluído e grava o progresso, se for a hora."""
@@ -243,25 +282,29 @@ class Resumption:
                 f"Stopped by {self.stopped_by} after {number} continuations "
                 f"(RESUMABLE_TASK_MAX_CONTINUATIONS): continuation not scheduled"
             )
-        result = self.task.apply_async(
-            kwargs={
-                **self.kwargs,
-                "checkpoint": checkpoint,
-                "parent_execution_id": self.task_exec.tracker_id,
-            }
-        )
         progress = self.progress()
-        progress["continuation_task_id"] = getattr(result, "id", None)
+        progress["continuation_task_id"] = str(uuid.uuid4())
         self.task_exec.add_event(
             {
                 "operation": f"Stopped by {self.stopped_by}: continuation scheduled",
                 "total_pending": sum(
-                    len(value) for value in checkpoint.values() if isinstance(value, list)
+                    len(value)
+                    for value in checkpoint.values()
+                    if isinstance(value, list)
                 ),
                 "continuation_task_id": progress["continuation_task_id"],
             }
         )
+        # grava antes de agendar: a continuação lê o checkpoint do TaskTracker
         self.task_exec.finish(continued=True, progress=progress)
+        send_waiting_for_broker(
+            self.task.apply_async,
+            task_id=progress["continuation_task_id"],
+            kwargs={
+                **self.kwargs,
+                "parent_execution_id": self.task_exec.tracker_id,
+            },
+        )
         self.ended = True
         return progress
 
@@ -324,7 +367,15 @@ def start_resumable(task, local_vars, item, execution_class=None, reraise=False)
         parent_execution_id=local_vars.get("parent_execution_id"),
         task_id=task.request.id,
     )
-    resumption = Resumption(
-        task_exec, task, kwargs, local_vars.get("checkpoint"), reraise=reraise
-    )
+    checkpoint = local_vars.get("checkpoint")
+    if checkpoint is None and local_vars.get("parent_execution_id"):
+        checkpoint = task_exec.parent and task_exec.parent.checkpoint
+        if not checkpoint:
+            # começar do zero refaria o que já foi concluído
+            error = MissingCheckpointError(
+                f"Execution {local_vars['parent_execution_id']} has no checkpoint"
+            )
+            task_exec.finish(exception=error)
+            raise error
+    resumption = Resumption(task_exec, task, kwargs, checkpoint, reraise=reraise)
     return task_exec, resumption

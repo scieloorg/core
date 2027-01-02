@@ -6,7 +6,6 @@ from datetime import datetime
 
 from django.db import models
 from django.utils.translation import gettext_lazy as _
-
 from wagtail.admin.panels import FieldPanel
 
 from core.widgets import ReadOnlyPrettyJSONWidget
@@ -90,8 +89,12 @@ class UnexpectedEvent(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     created = models.DateTimeField(verbose_name=_("Creation date"), auto_now_add=True)
     updated = models.DateTimeField(verbose_name=_("Last update date"), auto_now=True)
-    exception_type = models.CharField(_("Exception Type"), max_length=100, null=True, blank=True)
-    exception_msg = models.CharField(_("Exception Msg"), max_length=400, null=True, blank=True)
+    exception_type = models.CharField(
+        _("Exception Type"), max_length=100, null=True, blank=True
+    )
+    exception_msg = models.CharField(
+        _("Exception Msg"), max_length=400, null=True, blank=True
+    )
     traceback = models.JSONField(null=True, blank=True)
     detail = models.JSONField(null=True, blank=True)
     item = models.CharField(
@@ -329,6 +332,16 @@ class TaskTracker(BaseEvent):
         FieldPanel("detail", widget=ReadOnlyPrettyJSONWidget()),
     ]
 
+    @property
+    def checkpoint(self):
+        """Ponto de parada gravado (ver tracker.execution.resumable)."""
+        return (self.progress or {}).get("checkpoint")
+
+    @property
+    def params(self):
+        """Parâmetros da chamada (ver tracker.execution.record)."""
+        return (self.detail or {}).get("2_params") or {}
+
     @classmethod
     def create(
         cls,
@@ -384,7 +397,9 @@ class TaskTracker(BaseEvent):
             detail["exception_message"] = str(exception)
             detail["exception_type"] = str(type(exception))
         if exc_traceback:
-            detail["traceback"] = "".join(traceback.format_tb(exc_traceback)).splitlines()
+            detail["traceback"] = "".join(
+                traceback.format_tb(exc_traceback)
+            ).splitlines()
         if message_type:
             detail["message_type"] = message_type
         if message:

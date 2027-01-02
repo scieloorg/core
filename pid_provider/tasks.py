@@ -1,21 +1,22 @@
+import logging
 import os
 import sys
-import logging
 
 from config import celery_app
-from core.utils.profiling_tools import (
+from core.utils.profiling_tools import (  # ajuste o import conforme sua estrutura
     profile_function,
-)  # ajuste o import conforme sua estrutura
+)
 from core.utils.utils import _get_user
-from pid_provider.provider import PidProvider
-from pid_provider.models import CollectionPidV2, PidProviderXML
 from journal.models import Journal, SciELOJournal
+from pid_provider.models import CollectionPidV2, PidProviderXML
+from pid_provider.provider import PidProvider
 from tracker.models import UnexpectedEvent
 
 # from django.utils.translation import gettext_lazy as _
 
 
-@celery_app.task(bind=True)
+# ignore_result=False: a API espera o resultado (pid_provider.api.v1.views)
+@celery_app.task(bind=True, ignore_result=False)
 def task_provide_pid_for_xml_zip(
     self,
     username=None,
@@ -268,7 +269,12 @@ def task_fix_journal_pid_provider_xmls_status(
             PidProviderXML.mark_items_as_invalid(journal.issns)
 
         if mark_as_duplicated or deduplicate:
-            PidProviderXML.deduplicate_items(user, journal.issns, mark_as_duplicated=mark_as_duplicated, deduplicate=deduplicate)
+            PidProviderXML.deduplicate_items(
+                user,
+                journal.issns,
+                mark_as_duplicated=mark_as_duplicated,
+                deduplicate=deduplicate,
+            )
 
         return {
             "status": "success",

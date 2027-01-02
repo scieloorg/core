@@ -3,12 +3,13 @@ import json
 import logging
 import sys
 import traceback
+from functools import partial
 
 from django.db.models import F, Q
 from packtools.sps.formats.am import am
 
-from article.models import Article, ArticleExporter, ArticleFunding, ArticleSource
 from article import choices
+from article.models import Article, ArticleExporter, ArticleFunding, ArticleSource
 from collection.models import Collection
 from core.exceptions import LegacyKeysExportNotAllowedError
 from core.mongodb import write_item
@@ -102,7 +103,7 @@ def export_article_to_articlemeta(
             external_data["pid_v3"] = article.pid_v3
 
         text_langs = article.get_text_langs()
-        
+
         article_data = {}
         for legacy_keys in legacy_keys_items:
             col = legacy_keys.get("collection")
@@ -309,7 +310,7 @@ def bulk_export_articles_to_articlemeta(
             until_pub_year=until_pub_year,
             from_updated_date=from_date,
             until_updated_date=until_date,
-            params=params
+            params=params,
         )
         if not queryset.exists():
             args = dict(
@@ -323,7 +324,9 @@ def bulk_export_articles_to_articlemeta(
             )
             raise ValueError(f"No articles found. Arguments: {args}")
 
-        for article in queryset.select_related("journal", "journal__official", "pp_xml").iterator():
+        for article in queryset.select_related(
+            "journal", "journal__official", "pp_xml"
+        ).iterator():
             try:
                 collections = article.collections or []
                 if collection_acron_list:
@@ -353,9 +356,9 @@ def bulk_export_articles_to_articlemeta(
                     },
                 )
                 continue
-        
+
         return True
-        
+
     except Exception as e:
         exc_type, exc_value, exc_traceback = sys.exc_info()
         UnexpectedEvent.create(
@@ -410,7 +413,7 @@ class ArticleIteratorBuilder:
             collection_acron_list=["scl"],
         )
         for kwargs in builder.from_pid_provider(proc_status_list=["todo"]):
-            task_process_article_pipeline.delay(**kwargs)
+            task_process_article_pipeline.apply_async(kwargs=kwargs)
     """
 
     def __init__(
@@ -457,10 +460,13 @@ class ArticleIteratorBuilder:
     # ------------------------------------------------------------------
     # from_pid_provider
     # ------------------------------------------------------------------
-    def from_pid_provider(self, proc_status_list=None):
+    def from_pid_provider(self, proc_status_list=None, before_id=None):
         filters = {
-            "proc_status__in": proc_status_list or [pid_provider_choices.PPXML_STATUS_TODO],
+            "proc_status__in": proc_status_list
+            or [pid_provider_choices.PPXML_STATUS_TODO],
         }
+        if before_id:
+            filters["id__lt"] = before_id
         if self.from_date:
             filters["updated__gte"] = self.from_date
         if self.until_date:
@@ -478,13 +484,15 @@ class ArticleIteratorBuilder:
 
         q = Q()
         if params:
-            journal_issns = SciELOJournal.objects.select_related(
-                "journal__official"
-            ).filter(
-                **params
-            ).values_list(
-                "journal__official__issn_print", "journal__official__issn_electronic"
-            ).distinct()
+            journal_issns = (
+                SciELOJournal.objects.select_related("journal__official")
+                .filter(**params)
+                .values_list(
+                    "journal__official__issn_print",
+                    "journal__official__issn_electronic",
+                )
+                .distinct()
+            )
 
             issn_list = set()
             for issn_print, issn_electronic in journal_issns:
@@ -496,7 +504,7 @@ class ArticleIteratorBuilder:
             q = Q(issn_print__in=issn_list) | Q(issn_electronic__in=issn_list)
         qs = (
             PidProviderXML.objects.filter(q, **filters)
-            .order_by("-updated")
+            .order_by("-id")
             .values(pp_xml_id=F("id"))
             .distinct()
         )
@@ -506,7 +514,9 @@ class ArticleIteratorBuilder:
     # ------------------------------------------------------------------
     # from_article
     # ------------------------------------------------------------------
-    def from_article(self, data_status_list=None, failed_attribute_list=None):
+    def from_article(
+        self, data_status_list=None, failed_attribute_list=None, before_id=None
+    ):
         """
         Itera Article pendentes ou com erro.
 
@@ -533,6 +543,9 @@ class ArticleIteratorBuilder:
         if self.until_date:
             filters["updated__lte"] = self.until_date
 
+        if before_id:
+            filters["pp_xml_id__lt"] = before_id
+
         filters["valid"] = False
         base_qs = Article.objects.filter(**filters)
         if failed_attribute_list:
@@ -543,12 +556,17 @@ class ArticleIteratorBuilder:
         base_qs = base_qs.distinct()
 
         # Artigos que já têm pp_xml: values() já entrega o dict pronto.
-        yield from base_qs.filter(pp_xml__isnull=False).values("pp_xml_id").iterator()
+        yield from (
+            base_qs.filter(pp_xml__isnull=False)
+            .values("pp_xml_id")
+            .order_by("-pp_xml_id")
+            .iterator()
+        )
 
     # ------------------------------------------------------------------
     # from_article_source
     # ------------------------------------------------------------------
-    def from_article_source(self, article_source_status_list=None):
+    def from_article_source(self, article_source_status_list=None, before_id=None):
         """
         Itera ArticleSources pendentes ou com erro.
 
@@ -559,6 +577,8 @@ class ArticleIteratorBuilder:
         montar o kwarg de despacho).
         """
         params = {}
+        if before_id:
+            params["id__lt"] = before_id
         if article_source_status_list:
             params["status__in"] = article_source_status_list
         if self.from_date:
@@ -570,13 +590,65 @@ class ArticleIteratorBuilder:
             qs = Q()
         else:
             qs = (
-                Q(pid_provider_xml__proc_status__in=pid_provider_choices.PPXML_STATUS_TO_CREATE_OR_UPDATE_ARTICLE_SOURCE) |
-                Q(pid_provider_xml__isnull=True) | Q(file__isnull=True)
+                Q(
+                    pid_provider_xml__proc_status__in=pid_provider_choices.PPXML_STATUS_TO_CREATE_OR_UPDATE_ARTICLE_SOURCE
+                )
+                | Q(pid_provider_xml__isnull=True)
+                | Q(file__isnull=True)
             )
-        yield from ArticleSource.objects.filter(
-            qs,
-            **params,
-        ).values(article_source_id=F("id")).iterator()
+        yield from (
+            ArticleSource.objects.filter(qs, **params)
+            .values(article_source_id=F("id"))
+            .order_by("-article_source_id")
+            .iterator()
+        )
+
+    # ------------------------------------------------------------------
+    # from_pending
+    # ------------------------------------------------------------------
+    def from_pending(
+        self,
+        article_source_status_list=None,
+        proc_status_list=None,
+        data_status_list=None,
+        failed_attribute_list=None,
+    ):
+        """
+        Itera, em sequência, os pendentes de ArticleSource, PidProviderXML e
+        Article. Para entre dois itens se ``should_stop()`` for True.
+
+        O que falta é dado pelos status gravados no banco. A posição (a etapa e
+        o último id entregue, em ordem decrescente) fica em ``checkpoint`` e
+        evita entregar de novo, na continuação, os itens que falharam ou que
+        ainda estão na fila, pois eles continuam pendentes.
+        """
+        stages = {
+            "article_source": partial(
+                self.from_article_source,
+                article_source_status_list=article_source_status_list,
+            ),
+            "pid_provider": partial(
+                self.from_pid_provider, proc_status_list=proc_status_list
+            ),
+            "article": partial(
+                self.from_article,
+                data_status_list=data_status_list,
+                failed_attribute_list=failed_attribute_list,
+            ),
+        }
+        names = list(stages)
+        first = self.checkpoint.get("stage") or names[0]
+        before_id = self.checkpoint.get("before_id")
+        for name in names[names.index(first) :]:
+            self.checkpoint = {"stage": name, "before_id": before_id}
+            for item in stages[name](before_id=before_id):
+                yield item
+                # o item já foi despachado; há um só id em cada item
+                self.checkpoint["before_id"] = next(iter(item.values()))
+                if self.should_stop and self.should_stop():
+                    self.stopped = True
+                    return
+            before_id = None
 
     # ------------------------------------------------------------------
     # from_harvest
@@ -586,7 +658,10 @@ class ArticleIteratorBuilder:
         if Collection.objects.count() == 0:
             Collection.load(self.user)
 
-        collection_acrons = self.collection_acron_list or Collection.objects.values_list("acron3", flat=True).distinct()
+        collection_acrons = (
+            self.collection_acron_list
+            or Collection.objects.values_list("acron3", flat=True).distinct()
+        )
 
         for collection_acron in collection_acrons:
             for harvester in self._build_harvesters(collection_acron):
@@ -690,4 +765,6 @@ class ArticleIteratorBuilder:
             .distinct()
         )
         for journal_pid in journal_pids:
-            yield AMHarvester("article", collection_acron, journal=journal_pid, **kwargs)
+            yield AMHarvester(
+                "article", collection_acron, journal=journal_pid, **kwargs
+            )

@@ -6140,3 +6140,30 @@ msgstr "Limpiar"
 #, python-format
 msgid "Issue saved, but it could not be associated with its collections: %s"
 msgstr "Fascículo guardado, pero no fue posible asociarlo a sus colecciones: %s"
+
+msgid "Resume"
+msgstr "Reanudar"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Resume execution"
+msgstr "Reanudar ejecución"
+
+msgid "Do you want to continue this execution from where it stopped? What has already been done won't be repeated."
+msgstr "¿Quiere continuar esta ejecución desde donde se detuvo? Lo que ya se hizo no se repetirá."
+
+msgid "If a continuation is already waiting in the queue, only one of them will run."
+msgstr "Si ya hay una continuación esperando en la cola, solo se ejecutará una de ellas."
+
+msgid "This execution can't be resumed: it has finished, is still running or has already been resumed."
+msgstr "No es posible reanudar esta ejecución: ya terminó, todavía está en curso o ya fue reanudada."
+
+msgid "We couldn't resume this execution because the task queue is unavailable. Nothing was lost: please try again in a few minutes."
+msgstr "No pudimos reanudar esta ejecución porque la cola de tareas no está disponible. No se perdió nada: inténtelo de nuevo en unos minutos."
+
+msgid "All set! The execution will continue from where it stopped. You can follow it in this list."
+msgstr "¡Listo! La ejecución continuará desde donde se detuvo. Puede seguirla en esta lista."
+
+msgid "Resume interrupted executions from where they stopped"
+msgstr "Reanuda las ejecuciones interrumpidas desde donde se detuvieron"

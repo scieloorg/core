@@ -14,13 +14,20 @@ import time
 import traceback
 from contextlib import contextmanager
 
-from celery.exceptions import SoftTimeLimitExceeded
+from celery.exceptions import Ignore, SoftTimeLimitExceeded
 
+from tracker.execution.dispatch import BrokerUnavailableError
 from tracker.models import TaskTracker, UnexpectedEvent
 
 
-class NothingToProcess(Exception):
-    ...
+class NothingToProcess(Exception): ...
+
+
+class AlreadyResumedError(Ignore):
+    """
+    A execução anterior já tem continuação (ex.: foi retomada manualmente
+    enquanto a continuação estava na fila). O Celery descarta a task.
+    """
 
 
 class TaskExecution:
@@ -74,15 +81,19 @@ class TaskExecution:
         self.params = params
         # continuação (ver tracker.execution.resumable): liga ao TaskTracker
         # que parou
-        parent = (
+        self.parent = (
             TaskTracker.objects.filter(id=parent_execution_id).first()
             if parent_execution_id
             else None
         )
+        if self.parent and self.parent.continuations.exists():
+            raise AlreadyResumedError(
+                f"Execution {parent_execution_id} was already resumed"
+            )
         self.task_tracker = TaskTracker.create(
             name=name,
             item=item,
-            parent=parent,
+            parent=self.parent,
             task_id=task_id,
             detail=self._to_json({"2_params": params}),
         )
@@ -115,12 +126,14 @@ class TaskExecution:
     @contextmanager
     def recording_errors(self, item=None):
         """
-        Registra o erro de um item sem interromper o laço. O
-        ``SoftTimeLimitExceeded`` segue adiante, para a retomada.
+        Registra o erro de um item sem interromper o laço. Seguem adiante,
+        para a retomada, o ``SoftTimeLimitExceeded`` e o
+        ``BrokerUnavailableError`` (sem broker, todos os itens seguintes
+        também falhariam).
         """
         try:
             yield
-        except SoftTimeLimitExceeded:
+        except (SoftTimeLimitExceeded, BrokerUnavailableError):
             raise
         except Exception:
             self.add_exception(traceback.format_exc(), item=item)
@@ -174,9 +187,7 @@ class TaskExecution:
         retorna o rótulo "#N".
         """
         number = f"#{len(self.steps) + 1}"
-        values = {
-            "elapsed": self._format_seconds(time.monotonic() - self._started)
-        }
+        values = {"elapsed": self._format_seconds(time.monotonic() - self._started)}
         values.update(content or {})
         self.steps.append({f"{number} {title}": values})
         return number
@@ -359,7 +370,12 @@ class TaskExecution:
         return str(value)
 
     def finish(
-        self, exception=None, exc_traceback=None, data=None, continued=False, progress=None
+        self,
+        exception=None,
+        exc_traceback=None,
+        data=None,
+        continued=False,
+        progress=None,
     ):
         """
         Persiste o resultado no TaskTracker. ``continued``: a execução parou
@@ -404,13 +420,15 @@ class TaskExecution:
     def _detail(self, result, data=None):
         """``detail`` da execução, com ``result`` no resumo."""
         summary = dict(self.stats)
-        summary.update({
-            "result": result,
-            "duration": self._format_seconds(time.monotonic() - self._started),
-            "total_to_process": self.total_to_process,
-            "total_processed": self.total_processed,
-            "total_errors": self.errors_count,
-        })
+        summary.update(
+            {
+                "result": result,
+                "duration": self._format_seconds(time.monotonic() - self._started),
+                "total_to_process": self.total_to_process,
+                "total_processed": self.total_processed,
+                "total_errors": self.errors_count,
+            }
+        )
         if self.first_status:
             # distribuição de status antes e depois da execução
             summary["status"] = {
