@@ -30,6 +30,7 @@ class CommonControlFieldViewSet(SnippetViewSet):
     add_view_class = CommonControlFieldCreateView
     edit_view_class = CommonControlFieldEditView
 
+
 class NoAddPermissionPolicy(ModelPermissionPolicy):
     """
     Permission policy que nega a ação "add" para todos os usuários
