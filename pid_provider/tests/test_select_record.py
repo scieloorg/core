@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 from django.test import TestCase
 
 from pid_provider.models import select_record
-from pid_provider.query_params import get_place
+from pid_provider.query_params import get_article_position
 
 
 class PidProviderXMLSelectRecordTests(TestCase):
@@ -277,7 +277,7 @@ class PidProviderXMLSelectRecordTests(TestCase):
         get_best_match deve ser chamado com a lista de candidatos do label
         e os dados já processados via fix_get_data_to_compare -- que é
         get_data_to_compare() ACRESCIDO de "body_fragment_fingerprint",
-        "surnames", "pid_v2" e "place" (não o retorno cru de
+        "surnames", "pid_v2" e "position" (não o retorno cru de
         get_data_to_compare()).
         """
 
@@ -300,6 +300,6 @@ class PidProviderXMLSelectRecordTests(TestCase):
                 "body_fragment_fingerprint": "fingerprint-fake",
                 "surnames": "Silva Souza",
                 "pid_v2": "V2-1",
-                "place": get_place(xml_adapter),
+                "position": get_article_position(xml_adapter),
             },
         )
