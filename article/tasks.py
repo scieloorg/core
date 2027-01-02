@@ -807,7 +807,8 @@ def task_harvest_articles(
       continua.
     - Retomável (ver ``tracker.execution.resumable``): ao passar do
       orçamento de tempo, a coleta para entre duas páginas, grava o ponto de
-      parada de cada harvester (``checkpoint["harvest"]``) e agenda a
+      parada de cada harvester (``checkpoint["harvest"]``) no
+      ``TaskTracker`` e agenda a
       continuação, ligada a esta execução (``parent_execution_id``). O
       ``SoftTimeLimitExceeded`` também gera continuação, a partir da última
       página completa.
@@ -862,10 +863,11 @@ def task_harvest_articles(
                 )
                 with task_exec.recording_errors(item=document):
                     send_waiting_for_broker(
-                        task_process_article_pipeline.delay,
+                        task_process_article_pipeline.apply_async,
                         on_recovery=task_exec.add_event,
-                        **item_kwargs,
-                        **common_kwargs,
+                        kwargs={**item_kwargs, **common_kwargs},
+                        # sem isso, a mensagem leva os parâmetros duas vezes
+                        kwargsrepr=document,
                     )
                     task_exec.total_processed += 1
                 resumption.step()
@@ -969,7 +971,9 @@ def task_dispatch_articles(
                 if item_kwargs is None:
                     continue
                 send_waiting_for_broker(
-                    task_process_article_pipeline.delay, **item_kwargs, **common_kwargs
+                    task_process_article_pipeline.apply_async,
+                    kwargs={**item_kwargs, **common_kwargs},
+                    kwargsrepr=str(item_kwargs),
                 )
 
     except Exception as e:
@@ -1073,9 +1077,9 @@ def _process_article_in_collection(
         )
 
 
-# ignore_result: ninguém lê o resultado, e guardá-lo (com os parâmetros, por
-# CELERY_RESULT_EXTENDED) ocuparia a memória do Redis por um dia
-@celery_app.task(bind=True, ignore_result=True)
+# compression: há uma mensagem por artigo; comprimida, ocupa metade do espaço
+# na memória do Redis
+@celery_app.task(bind=True, compression="gzip")
 def task_process_article_pipeline(
     self,
     # Entrada para fluxo A (XML URL → ArticleSource → PidProviderXML)
