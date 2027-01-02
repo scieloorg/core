@@ -11,11 +11,15 @@ Retomada de tasks longas após interrupção.
   parada com ``keep``.
 - O ponto de parada (``checkpoint``) guarda o que falta: a lista dos itens
   ainda não processados e o estado necessário para continuar. A
-  continuação recebe o checkpoint e pula a preparação (``pending``), que já
+  continuação lê o checkpoint e pula a preparação (``pending``), que já
   foi feita; assim também não agenda de novo itens que já estão na fila.
 - A continuação é a mesma task, agendada com os mesmos parâmetros mais
-  ``checkpoint`` e ``parent_execution_id`` (o ``TaskTracker`` da execução
-  que parou). A execução que parou fica com o status "continued".
+  ``parent_execution_id`` (o ``TaskTracker`` da execução que parou, de onde
+  ela lê o checkpoint; assim ele fica só no Postgres, sem ocupar o broker).
+  O parâmetro ``checkpoint`` serve para informar outro ponto de partida. A
+  execução que parou fica com o status "continued".
+- Uma execução interrompida pode ser retomada depois, manualmente ou por uma
+  task periódica (ver ``tracker.execution.recovery``).
 - O ``SoftTimeLimitExceeded`` também gera continuação, a partir do último
   item concluído (o item em curso é refeito).
 - Além do orçamento de tempo, a task pode informar outras condições de
@@ -46,6 +50,7 @@ Uso::
 import copy
 import inspect
 import time
+import uuid
 from contextlib import contextmanager
 
 from celery.exceptions import SoftTimeLimitExceeded
@@ -62,6 +67,9 @@ class NotProgressingError(Exception): ...
 
 
 class MaxContinuationsError(Exception): ...
+
+
+class MissingCheckpointError(Exception): ...
 
 
 def time_budget():
@@ -272,17 +280,8 @@ class Resumption:
                 f"Stopped by {self.stopped_by} after {number} continuations "
                 f"(RESUMABLE_TASK_MAX_CONTINUATIONS): continuation not scheduled"
             )
-        result = send_waiting_for_broker(
-            self.task.apply_async,
-            on_recovery=self.task_exec.add_event,
-            kwargs={
-                **self.kwargs,
-                "checkpoint": checkpoint,
-                "parent_execution_id": self.task_exec.tracker_id,
-            },
-        )
         progress = self.progress()
-        progress["continuation_task_id"] = getattr(result, "id", None)
+        progress["continuation_task_id"] = str(uuid.uuid4())
         self.task_exec.add_event(
             {
                 "operation": f"Stopped by {self.stopped_by}: continuation scheduled",
@@ -292,7 +291,16 @@ class Resumption:
                 "continuation_task_id": progress["continuation_task_id"],
             }
         )
+        # grava antes de agendar: a continuação lê o checkpoint do TaskTracker
         self.task_exec.finish(continued=True, progress=progress)
+        send_waiting_for_broker(
+            self.task.apply_async,
+            task_id=progress["continuation_task_id"],
+            kwargs={
+                **self.kwargs,
+                "parent_execution_id": self.task_exec.tracker_id,
+            },
+        )
         self.ended = True
         return progress
 
@@ -355,7 +363,15 @@ def start_resumable(task, local_vars, item, execution_class=None, reraise=False)
         parent_execution_id=local_vars.get("parent_execution_id"),
         task_id=task.request.id,
     )
-    resumption = Resumption(
-        task_exec, task, kwargs, local_vars.get("checkpoint"), reraise=reraise
-    )
+    checkpoint = local_vars.get("checkpoint")
+    if checkpoint is None and local_vars.get("parent_execution_id"):
+        checkpoint = task_exec.parent and task_exec.parent.checkpoint
+        if not checkpoint:
+            # começar do zero refaria o que já foi concluído
+            error = MissingCheckpointError(
+                f"Execution {local_vars['parent_execution_id']} has no checkpoint"
+            )
+            task_exec.finish(exception=error)
+            raise error
+    resumption = Resumption(task_exec, task, kwargs, checkpoint, reraise=reraise)
     return task_exec, resumption
