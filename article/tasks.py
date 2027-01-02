@@ -2,6 +2,7 @@ import logging
 import sys
 from functools import partial
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.utils.translation import gettext_lazy as _
 
@@ -779,6 +780,22 @@ def task_recheck_article_availability(
         raise
 
 
+def _send_to_pipeline(task_exec, item, kwargs):
+    """
+    Envia um artigo ao pipeline, esperando o broker se estiver fora do ar. Um
+    problema com o artigo é registrado em ``task_exec`` e não interrompe o laço.
+    """
+    with task_exec.recording_errors(item=item):
+        send_waiting_for_broker(
+            task_process_article_pipeline.apply_async,
+            on_recovery=task_exec.add_event,
+            kwargs=kwargs,
+            # sem isso, a mensagem leva os parâmetros duas vezes
+            kwargsrepr=item,
+        )
+        task_exec.total_processed += 1
+
+
 @celery_app.task(**task_options())
 def task_harvest_articles(
     self,
@@ -863,15 +880,7 @@ def task_harvest_articles(
                 document = (
                     f"{item_kwargs.get('collection_acron')} {item_kwargs.get('pid')}"
                 )
-                with task_exec.recording_errors(item=document):
-                    send_waiting_for_broker(
-                        task_process_article_pipeline.apply_async,
-                        on_recovery=task_exec.add_event,
-                        kwargs={**item_kwargs, **common_kwargs},
-                        # sem isso, a mensagem leva os parâmetros duas vezes
-                        kwargsrepr=document,
-                    )
-                    task_exec.total_processed += 1
+                _send_to_pipeline(task_exec, document, {**item_kwargs, **common_kwargs})
                 resumption.step()
 
             resumption.finish()
@@ -886,7 +895,7 @@ def task_harvest_articles(
         raise
 
 
-@celery_app.task(bind=True)
+@celery_app.task(**task_options())
 def task_dispatch_articles(
     self,
     username=None,
@@ -911,81 +920,73 @@ def task_dispatch_articles(
     article_source_status_list=None,
     # --- timeout (segundos) para baixar XML e verificar disponibilidade ---
     timeout=None,
+    # --- retomada ---
+    checkpoint=None,
+    parent_execution_id=None,
 ):
-    item = ""
-    params = {
-        "collection_acron_list": collection_acron_list,
-        "journal_acron_list": journal_acron_list,
-        "from_pub_year": from_pub_year,
-        "until_pub_year": until_pub_year,
-        "from_date": from_date,
-        "until_date": until_date,
-        "force_update": force_update,
-        "export_to_articlemeta": export_to_articlemeta,
-        "auto_solve_pid_conflict": auto_solve_pid_conflict,
-        "proc_status_list": proc_status_list,
-        "data_status_list": data_status_list,
-        "failed_attribute_list": failed_attribute_list,
-        "article_source_status_list": article_source_status_list,
-        "timeout": timeout,
-    }
+    """
+    Despacha os artigos pendentes (ArticleSource, PidProviderXML e Article)
+    para ``task_process_article_pipeline``.
 
+    Retomável, como ``task_harvest_articles``: se a fila do pipeline estiver
+    cheia (``MAX_QUEUE_LENGTH``) ou ao passar do orçamento de tempo, para e
+    agenda a continuação. Os status gravados no banco dizem o que falta; o
+    checkpoint guarda só a etapa e o último id despachado (ver
+    ``ArticleIteratorBuilder.from_pending``).
+    """
+    item = "-".join((collection_acron_list or []) + (journal_acron_list or []))
+    task_exec, resumption = start_resumable(self, locals(), item=item, reraise=True)
     try:
-        items = (collection_acron_list or []) + (journal_acron_list or [])
-        item = "-".join(items)
-        user = _get_user(self.request, username=username, user_id=user_id)
+        with resumption.running():
+            user = _get_user(self.request, username=username, user_id=user_id)
 
-        common_kwargs = {
-            "user_id": user.id,
-            "username": user.username,
-            "force_update": force_update,
-            "export_to_articlemeta": export_to_articlemeta,
-            "auto_solve_pid_conflict": auto_solve_pid_conflict,
-            "timeout": timeout,
-        }
+            common_kwargs = {
+                "user_id": user.id,
+                "username": user.username,
+                "force_update": force_update,
+                "export_to_articlemeta": export_to_articlemeta,
+                "auto_solve_pid_conflict": auto_solve_pid_conflict,
+                "timeout": timeout,
+            }
 
-        builder = ArticleIteratorBuilder(
-            user=user,
-            collection_acron_list=collection_acron_list,
-            journal_acron_list=journal_acron_list,
-            from_pub_year=from_pub_year,
-            until_pub_year=until_pub_year,
-            from_date=from_date,
-            until_date=until_date,
-            force_update=force_update,
-        )
+            builder = ArticleIteratorBuilder(
+                user=user,
+                collection_acron_list=collection_acron_list,
+                journal_acron_list=journal_acron_list,
+                from_pub_year=from_pub_year,
+                until_pub_year=until_pub_year,
+                from_date=from_date,
+                until_date=until_date,
+                force_update=force_update,
+                should_stop=resumption.should_stop,
+                checkpoint=resumption.state.get("dispatch"),
+            )
+            resumption.keep("dispatch", partial(getattr, builder, "checkpoint"))
+            resumption.stop_when(
+                "queue_full",
+                partial(queue_is_full, task_process_article_pipeline),
+                every=settings.RESUMABLE_TASK_PROGRESS_INTERVAL,
+            )
 
-        item_iterators = (
-            builder.from_article_source(
-                article_source_status_list=article_source_status_list
-            ),
-            builder.from_pid_provider(proc_status_list=proc_status_list),
-            builder.from_article(
+            for item_kwargs in builder.from_pending(
+                article_source_status_list=article_source_status_list,
+                proc_status_list=proc_status_list,
                 data_status_list=data_status_list,
                 failed_attribute_list=failed_attribute_list,
-            ),
-        )
-
-        for item_iterator in item_iterators:
-            if not item_iterator:
-                continue
-            for item_kwargs in item_iterator:
-                if item_kwargs is None:
-                    continue
-                send_waiting_for_broker(
-                    task_process_article_pipeline.apply_async,
-                    kwargs={**item_kwargs, **common_kwargs},
-                    kwargsrepr=str(item_kwargs),
+            ):
+                _send_to_pipeline(
+                    task_exec, str(item_kwargs), {**item_kwargs, **common_kwargs}
                 )
+                resumption.step()
 
+            resumption.finish()
     except Exception as e:
-        exc_type, exc_value, exc_traceback = sys.exc_info()
         UnexpectedEvent.create(
             action="task_dispatch_articles",
             item=item,
             exception=e,
-            exc_traceback=exc_traceback,
-            detail=params,
+            exc_traceback=e.__traceback__,
+            detail={**resumption.kwargs, "progress": resumption.progress()},
         )
         raise
 
