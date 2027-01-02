@@ -242,6 +242,16 @@ class ResumptionOtherLoopsTest(SimpleTestCase):
         self.assertTrue(resumption.should_stop())
         self.assertEqual(resumption.stopped_by, "queue_full")
 
+    def test_stop_when_consults_the_condition_every_n_steps(self):
+        resumption, task_exec, task = _resumption()
+        condition = MagicMock(return_value=True)
+        resumption.stop_when("queue_full", condition, every=2)
+        resumption.step()
+        self.assertFalse(resumption.should_stop())
+        condition.assert_not_called()
+        resumption.step()
+        self.assertTrue(resumption.should_stop())
+
     def test_stop_when_goes_on_while_the_condition_is_false(self):
         resumption, task_exec, task = _resumption()
         resumption.stop_when("queue_full", lambda: False)
