@@ -130,6 +130,7 @@ def schedule_tasks(username):
 # RETOMADA DE EXECUÇÕES
 # ==============================================================================
 
+
 def schedule_task_resume_executions(username, enabled=False):
     """
     Agenda a retomada automática, de onde pararam, das execuções interrompidas
