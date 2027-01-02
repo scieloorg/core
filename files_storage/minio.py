@@ -2,9 +2,9 @@
 import hashlib
 import json
 import logging
+import mimetypes
 import os
 import tempfile
-from mimetypes import types_map
 from zipfile import BadZipFile, ZipFile
 
 from minio import Minio
@@ -14,48 +14,37 @@ logger = logging.getLogger(__name__)
 
 
 def get_mimetype(file_path):
-    name, ext = os.path.splitext(file_path)
-    return types_map.get(ext, "application/octet-stream")
+    return mimetypes.guess_type(file_path)[0] or "application/octet-stream"
 
 
-class SHA1Error(Exception):
-    ...
+class SHA1Error(Exception): ...
 
 
-class MinioStorageFPutContentError(Exception):
-    ...
+class MinioStorageFPutContentError(Exception): ...
 
 
-class MinioStorageFPutError(Exception):
-    ...
+class MinioStorageFPutError(Exception): ...
 
 
-class MinioStorageGetUriError(Exception):
-    ...
+class MinioStorageGetUriError(Exception): ...
 
 
-class MinioStorageRegisterError(Exception):
-    ...
+class MinioStorageRegisterError(Exception): ...
 
 
-class MinioStorageFgetError(Exception):
-    ...
+class MinioStorageFgetError(Exception): ...
 
 
-class MinioStorageGetZipFileItemsError(Exception):
-    ...
+class MinioStorageGetZipFileItemsError(Exception): ...
 
 
-class MinioStorageCreateBucketError(Exception):
-    ...
+class MinioStorageCreateBucketError(Exception): ...
 
 
-class MinioStorageSetBucketPolicyError(Exception):
-    ...
+class MinioStorageSetBucketPolicyError(Exception): ...
 
 
-class MinioStorageNoSuchBucketError(Exception):
-    ...
+class MinioStorageNoSuchBucketError(Exception): ...
 
 
 def sha1(path):
@@ -321,7 +310,8 @@ class MinioStorage:
             return self.fput(file_path, object_name, mimetype)
         except S3Error as err:
             raise MinioStorageFPutError(
-                "Unable to fput for %s %s %s %s" % (file_path, object_name, type(err), err)
+                "Unable to fput for %s %s %s %s"
+                % (file_path, object_name, type(err), err)
             )
 
     def fput_content(self, content, mimetype, object_name) -> str:

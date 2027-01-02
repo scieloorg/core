@@ -5,6 +5,7 @@ from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import CreateView, SnippetViewSet, SnippetViewSetGroup
 from wagtailautocomplete.edit_handlers import AutocompletePanel
 
+from collection.filters import CollectionFilterViewSetMixin
 from config.menu import get_menu_order
 
 from .models import EditorialBoardHTML, EditorialBoardMember, RoleModel
@@ -49,7 +50,7 @@ class RoleModelAdmin(SnippetViewSet):
     search_fields = ("declared_role",)
 
 
-class EditorialBoardHTMLAdmin(SnippetViewSet):
+class EditorialBoardHTMLAdmin(CollectionFilterViewSetMixin, SnippetViewSet):
     model = EditorialBoardHTML
     menu_label = _("Editorial Board HTML")
     menu_icon = "code"
