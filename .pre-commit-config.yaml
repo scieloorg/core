@@ -1,12 +1,12 @@
 exclude: "^docs/|/migrations/"
-default_stages: [push]
+default_stages: [pre-push]
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
       - id: trailing-whitespace
-        stages: [commit]
+        stages: [pre-commit]
       - id: end-of-file-fixer
 
   - repo: https://github.com/PyCQA/isort
@@ -14,13 +14,13 @@ repos:
     hooks:
       - id: isort
         args: ["--profile", "black"]   # garante compatibilidade com Black
-        stages: [push]
+        stages: [pre-push]
 
   - repo: https://github.com/psf/black
     rev: 25.1.0
     hooks:
       - id: black
-        stages: [push]
+        stages: [pre-push]
 
 ci:
   autoupdate_schedule: weekly

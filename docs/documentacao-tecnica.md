@@ -326,6 +326,16 @@ arquivos `.envs/` (não versionados em produção). Veja
 [`merge_production_dotenvs_in_dotenv.py`](../merge_production_dotenvs_in_dotenv.py)
 para o utilitário de consolidação.
 
+Na implantação da imagem de produção:
+
+- Se o Sentry estiver ativo, defina `SENTRY_RELEASE` com a tag ou o SHA da
+  versão implantada no Django e nos workers. A imagem não inclui Git.
+- Para exportar ao ArticleMeta com PyMongo 4.20.3, use MongoDB 4.4 ou
+  superior e valide a escrita com a `MONGODB_URI` do ambiente. Em replica
+  sets, confirme que a aplicação alcança os endereços anunciados pelos membros.
+- Use uma sonda HTTP externa para verificar a aplicação. A imagem slim
+  não inclui `curl` nem `wget`.
+
 ---
 
 ## APIs

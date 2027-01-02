@@ -1,0 +1,6 @@
+# Configuração sem categorias: .github/scripts/release_notes.py a usa para
+# obter o bloco "What's Changed" exatamente como o GitHub o gera.
+changelog:
+  exclude:
+    labels:
+      - skip-changelog

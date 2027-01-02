@@ -21,7 +21,7 @@ from .exceptions import InstitutionTypeGetError
 class Institution(CommonControlField, ClusterableModel):
     """
     Representa uma instituição com identificação, tipo e níveis organizacionais (versão 1 - legado)
-    
+
     Usado em:
     - bigbang.tasks: Institution.load(user) para importação em massa
     - researcher.tasks: migrate_old_researcher_to_new_researcher - acesso via old_researcher.affiliation.institution
@@ -92,7 +92,7 @@ class Institution(CommonControlField, ClusterableModel):
 
     def __str__(self):
         return f"{self.institution_identification} | {self.level_1} | {self.level_2} | {self.level_3} | {self.location}"
-    
+
     @property
     def institution_name(self):
         try:
@@ -388,7 +388,7 @@ class Institution(CommonControlField, ClusterableModel):
 class InstitutionHistory(models.Model):
     """
     Representa o histórico de uma instituição com datas de início e fim (versão 1 - legado)
-    
+
     Usado em:
     - Campos institution com initial_date e final_date
     - Padrão de histórico para BaseHistoryItem
@@ -470,7 +470,7 @@ class BaseHistoryItem(CommonControlField):
                 final_date=final_date,
                 user=user,
             )
-        
+
     @classmethod
     def create(cls, institution, initial_date=None, final_date=None, user=None):
         history = cls()
@@ -504,34 +504,34 @@ class BaseHistoryItem(CommonControlField):
             return self.institution.institution_location
         except AttributeError:
             return None
- 
+
     @property
     def institution_city_name(self):
         try:
             return self.institution_location.city.name
         except AttributeError:
             return None
-    
+
     @property
     def institution_country_name(self):
         try:
             return self.institution_location.country.name
         except AttributeError:
-            return None 
-        
+            return None
+
     @property
     def institution_country_acronym(self):
         try:
             return self.institution_location.country.acronym
         except AttributeError:
             return None
-        
+
     @property
     def institution_state_name(self):
         try:
             return self.institution_location.state.name
         except AttributeError:
-            return None        
+            return None
 
     @property
     def institution_state_acronym(self):
@@ -545,7 +545,7 @@ class BaseHistoryItem(CommonControlField):
         if self.initial_date:
             return self.initial_date.isoformat()
         return None
-    
+
     @property
     def final_date_isoformat(self):
         if self.final_date:
@@ -568,10 +568,10 @@ class BaseHistoryItem(CommonControlField):
 class BaseInstitution(CommonControlField):
     """
     Classe base para diferentes tipos de instituições (versão 1 - legado)
-    
+
     Usado como base para:
     - Sponsor (institution.models)
-    - Publisher (institution.models) 
+    - Publisher (institution.models)
     - CopyrightHolder (institution.models)
     - Owner (institution.models)
     - EditorialManager (institution.models)
@@ -594,7 +594,7 @@ class BaseInstitution(CommonControlField):
 
     def autocomplete_label(self):
         return str(self.institution)
-    
+
     @property
     def institution_name(self):
         try:
@@ -617,7 +617,7 @@ class BaseInstitution(CommonControlField):
             return None
 
     @classmethod
-    def autocomplete_custom_queryset_filter(cls, any_value):
+    def autocomplete_custom_queryset_filter(cls, any_value, request=None):
         return cls.objects.filter(institution__institution_identification__name__icontains=any_value)
 
     @classmethod
@@ -677,7 +677,7 @@ class BaseInstitution(CommonControlField):
 class Sponsor(BaseInstitution):
     """
     Representa patrocinadores de artigos e revistas (versão 1 - legado)
-    
+
     Usado em:
     - article.models: Article.sponsors (ManyToMany)
     - article.sources.xmlsps: criação de patrocinadores a partir de XMLs
@@ -698,7 +698,7 @@ class Sponsor(BaseInstitution):
 class Publisher(BaseInstitution):
     """
     Representa editoras de artigos e revistas (versão 1 - legado)
-    
+
     Usado em:
     - article.models: Article.publishers (ManyToMany)
     - article.sources.preprint: importação de preprints
@@ -719,7 +719,7 @@ class Publisher(BaseInstitution):
 class CopyrightHolder(BaseInstitution):
     """
     Representa detentores de direitos autorais (versão 1 - legado)
-    
+
     Usado em:
     - journal.sources.am_to_core: CopyrightHolder, Owner, Publisher, Sponsor
     - Migrações do sistema anterior (AM) para o core
@@ -735,7 +735,7 @@ class CopyrightHolder(BaseInstitution):
 class Owner(BaseInstitution):
     """
     Representa proprietários/mantenedores de revistas (versão 1 - legado)
-    
+
     Usado em:
     - journal.models: como parte de PublisherAndSponsors
     - journal.sources.am_to_core: CopyrightHolder, Owner, Publisher, Sponsor
@@ -851,7 +851,7 @@ class ScimagoFile(models.Model):
 class InstitutionIdentification(CommonControlField):
     """
     Representa a identificação básica de uma instituição (nome, acrônimo) (versão 1 - legado)
-    
+
     Usado em:
     - Institution.institution_identification (ForeignKey)
     - researcher.tasks: acesso via old_researcher.affiliation.institution.institution_identification
@@ -1037,7 +1037,7 @@ class InstitutionIdentification(CommonControlField):
 class InstitutionType(CommonControlField):
     """
     Representa tipos de instituições SciELO (versão 1 - legado)
-    
+
     Usado em:
     - Institution.institution_type_scielo (ManyToMany)
     - bigbang.tasks: Institution, InstitutionType para importação
@@ -1072,8 +1072,8 @@ class InstitutionType(CommonControlField):
         return cls.objects.get(name=name)
 
     @classmethod
-    def create(cls, 
-        name, 
+    def create(cls,
+        name,
         user,
     ):
         try:
@@ -1096,6 +1096,6 @@ class InstitutionType(CommonControlField):
             return cls.get(name=name)
         except cls.DoesNotExist:
             return cls.create(name=name, user=user)
-        
+
     def __str__(self):
         return f"{self.name}"

@@ -77,7 +77,7 @@ class AffiliationMixin(RawOrganizationMixin):
     """
     Mixin for affiliation data that combines raw organization information
     with a reference to a structured Organization.
-    
+
     Inherits raw organization fields from RawOrganizationMixin and adds
     a foreign key to the Organization model.
     """
@@ -91,7 +91,7 @@ class AffiliationMixin(RawOrganizationMixin):
         'raw_state_acron',
         'raw_city_name',
     ]
-    
+
     organization = models.ForeignKey(
         Organization,
         verbose_name=_("Organization"),
@@ -108,14 +108,14 @@ class AffiliationMixin(RawOrganizationMixin):
     def get(cls, organization=None, **kwargs):
         """
         Get an affiliation by organization or raw fields.
-        
+
         Args:
             organization: Organization instance
             **kwargs: Additional filter parameters
-            
+
         Returns:
             Instance of the class
-            
+
         Raises:
             ValueError: If no valid search parameters provided
             cls.DoesNotExist: If no matching instance found
@@ -124,12 +124,12 @@ class AffiliationMixin(RawOrganizationMixin):
             raise ValueError(
                 f"{cls.__name__}.get requires at least organization or other parameters"
             )
-        
+
         params = {}
         if organization:
             params["organization"] = organization
         params.update(kwargs)
-        
+
         try:
             return cls.objects.get(**params)
         except cls.MultipleObjectsReturned:
@@ -139,32 +139,32 @@ class AffiliationMixin(RawOrganizationMixin):
     def create(cls, user=None, organization=None, **kwargs):
         """
         Create a new affiliation instance.
-        
+
         Args:
             user: User creating the instance
             organization: Organization instance
             **kwargs: Additional field values including raw fields
-            
+
         Returns:
             New instance of the class
         """
         obj = cls()
         if organization:
             obj.organization = organization
-        
+
         # Set raw organization fields if provided
         for field in cls.RAW_ORGANIZATION_FIELDS:
             if field in kwargs:
                 setattr(obj, field, kwargs[field])
-        
+
         # Set any additional fields from kwargs (excluding raw fields)
         for key, value in kwargs.items():
             if hasattr(obj, key) and key not in cls.RAW_ORGANIZATION_FIELDS:
                 setattr(obj, key, value)
-        
+
         if user:
             obj.creator = user
-        
+
         obj.save()
         return obj
 
@@ -172,17 +172,17 @@ class AffiliationMixin(RawOrganizationMixin):
     def create_or_update(cls, user=None, organization=None, **kwargs):
         """
         Create a new affiliation or update an existing one.
-        
+
         Lookup strategy (in priority order):
         1. If organization is provided, lookup by organization
         2. Otherwise, lookup by raw_text if provided
         3. Otherwise, lookup by raw_institution_name if provided
-        
+
         Args:
             user: User creating/updating the instance
             organization: Organization instance (used for lookup)
             **kwargs: Additional field values
-            
+
         Returns:
             Instance of the class (created or updated)
         """
@@ -191,40 +191,40 @@ class AffiliationMixin(RawOrganizationMixin):
             lookup_params = {}
             if organization:
                 lookup_params['organization'] = organization
-            
+
             # If no organization, use raw fields for lookup (in priority order)
             if not lookup_params:
                 for key in ['raw_text', 'raw_institution_name']:
                     if key in kwargs and kwargs[key]:
                         lookup_params[key] = kwargs[key]
                         break
-            
+
             if lookup_params:
                 obj = cls.get(**lookup_params)
-                
+
                 # Update fields
                 if organization:
                     obj.organization = organization
-                
+
                 # Update raw organization fields
                 for field in cls.RAW_ORGANIZATION_FIELDS:
                     if field in kwargs:
                         setattr(obj, field, kwargs[field])
-                
+
                 # Update other fields (excluding raw fields)
                 for key, value in kwargs.items():
                     if hasattr(obj, key) and key not in cls.RAW_ORGANIZATION_FIELDS:
                         setattr(obj, key, value)
-                
+
                 if user:
                     obj.updated_by = user
-                
+
                 obj.save()
                 return obj
             else:
                 # No lookup params, create new
                 return cls.create(user=user, organization=organization, **kwargs)
-                
+
         except cls.DoesNotExist:
             return cls.create(user=user, organization=organization, **kwargs)
 
@@ -232,11 +232,11 @@ class AffiliationMixin(RawOrganizationMixin):
 class CollabMixin(models.Model):
     """
     Abstract mixin for collaboration data.
-    
+
     Provides a collab field to store collaboration information such as
     research group names, consortium names, or institutional collaborative
     initiatives.
-    
+
     Examples:
         - "Brazilian Research Network on Climate Change"
         - "COVID-19 Research Consortium"
@@ -267,7 +267,7 @@ class Researcher(CommonControlField):
     )
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return Researcher.objects.filter(
             Q(person_name__fullname__icontains=search_term)
             | Q(person_name__declared_name__icontains=search_term)
@@ -568,7 +568,7 @@ class PersonName(ResearchNameMixin, GenderMixin, CommonControlField):
         return self.fullname or self.declared_name
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return PersonName.objects.filter(
             Q(fullname__icontains=search_term) | Q(declared_name__icontains=search_term)
         )
@@ -703,7 +703,7 @@ class ResearcherIdentifier(CommonControlField, ClusterableModel):
     base_form_class = ResearcherForm
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(any_value):
+    def autocomplete_custom_queryset_filter(any_value, request=None):
         return ResearcherIdentifier.objects.filter(identifier__icontains=any_value)
 
     def autocomplete_label(self):
@@ -1065,7 +1065,7 @@ class ResearcherOrcid(CommonControlField, ClusterableModel):
     def extract_orcid_number(orcid):
         """
         Extract the ORCID number from orcid url.
-        
+
         Uses the shared clean_orcid utility function.
         """
         return extract_orcid_number(orcid)
@@ -1100,7 +1100,7 @@ class NewResearcher(
         return str(self)
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return NewResearcher.objects.filter(
             fullname__icontains=search_term
         ).prefetch_related("affiliation", "orcid")
@@ -1284,21 +1284,21 @@ class NewResearcher(
             "researcher_orcid": self.researcher_orcid,
             "researcher_lattes": self.researcher_lattes,
         }
-    
+
     def add_lattes_id(self, lattes_id, user=None):
         """
         Add a Lattes CV identifier to this researcher.
-        
+
         Args:
             lattes_id: Lattes CV identifier string
             user: User creating the record (optional)
-            
+
         Returns:
             ResearcherIds instance or None if lattes_id is empty
         """
         if not lattes_id:
             return None
-        
+
         try:
             researcher_id = ResearcherIds.get_or_create(
                 user=user,
@@ -1310,21 +1310,21 @@ class NewResearcher(
         except Exception as e:
             logging.error(f"Error adding Lattes ID {lattes_id}: {e}")
             return None
-    
+
     def add_email(self, email, user=None):
         """
         Add an email identifier to this researcher.
-        
+
         Args:
             email: Email address string
             user: User creating the record (optional)
-            
+
         Returns:
             ResearcherIds instance or None if email is empty
         """
         if not email:
             return None
-        
+
         try:
             researcher_id = ResearcherIds.get_or_create(
                 user=user,
@@ -1359,7 +1359,7 @@ class ResearcherIds(CommonControlField):
     base_form_class = ResearcherForm
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(any_value):
+    def autocomplete_custom_queryset_filter(any_value, request=None):
         return ResearcherIds.objects.filter(
             identifier__icontains=any_value
         ).prefetch_related("researcher")
@@ -1477,23 +1477,23 @@ class ResearcherIds(CommonControlField):
     def extract_lattes(lattes):
         """
         Extract the 16-digit Lattes ID from a URL or plain number.
-        
+
         Supports:
         - http://lattes.cnpq.br/1234567890123456
         - https://lattes.cnpq.br/1234567890123456
         - 1234567890123456
         - 1234.5678.9012.3456
-        
+
         Returns:
         - str: The clean 16-digit Lattes ID
         """
         if not lattes:
             return lattes
-        
+
         url_match = re.search(r'(?:https?://)?(?:www\.)?lattes\.cnpq\.br/(\d{16})', lattes)
         if url_match:
             return url_match.group(1)
-        
+
         return re.sub(r'[\.\-]', '', lattes)
 
     @staticmethod
@@ -1506,7 +1506,7 @@ class ResearcherIds(CommonControlField):
     def clean_orcid(orcid):
         """
         Clean ORCID by removing URL prefixes.
-        
+
         Uses the shared clean_orcid utility function.
         """
         return clean_orcid(orcid)

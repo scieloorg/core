@@ -1,6 +1,7 @@
 from django.utils.functional import cached_property
 
 from django.db import IntegrityError, models
+from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from modelcluster.fields import ParentalKey
 from modelcluster.models import ClusterableModel
@@ -744,19 +745,28 @@ class Issue(CommonControlField, ClusterableModel):
             user: Usuário responsável pela operação
             section_list: Lista de dicionários com dados das seções
             collection: Coleção associada ao journal
+
+        A ordem de section_list é registrada em sort_order. As seções da
+        coleção que não estão em section_list são removidas, exceto as
+        vinculadas a artigos.
+
+        Raises:
+            ValueError: se alguma seção não tem texto ou idioma; as seções
+            válidas são gravadas, mas nenhuma é removida
         """
         if not section_list:
             return
             
-        for item in section_list:
+        keep_ids = []
+        invalid = []
+        for sort_order, item in enumerate(section_list):
             section_title = item.get("t")
-            if not section_title:
-                continue
             language = item.get("l")
-            if not language:
+            if not section_title or not language:
+                invalid.append(item)
                 continue
 
-            TableOfContents.create_or_update(
+            toc = TableOfContents.create_or_update(
                 user=user,
                 issue=self,
                 collection=collection,
@@ -764,6 +774,18 @@ class Issue(CommonControlField, ClusterableModel):
                 title=section_title,
                 code=item.get("c"),
             )
+            if toc.sort_order != sort_order:
+                toc.sort_order = sort_order
+                toc.updated_by = user
+                toc.save()
+            keep_ids.append(toc.id)
+
+        if invalid:
+            raise ValueError(f"Sections without text or language: {invalid}")
+        self.table_of_contents.filter(
+            journal_toc__collection=collection,
+            article__isnull=True,
+        ).exclude(id__in=keep_ids).delete()
 
     def add_bibliographic_strips(self, user, bibliographic_strips_data):
         """
@@ -1037,6 +1059,7 @@ class TableOfContents(Orderable, CommonControlField):
         verbose_name = _("Table of Contents")
         verbose_name_plural = _("Table of Contents")
         unique_together = [("issue", "journal_toc")]
+        ordering = ["sort_order"]
     
     def __str__(self):
         return f"{self.issue} - {self.journal_toc}"
@@ -1050,7 +1073,28 @@ class TableOfContents(Orderable, CommonControlField):
         title = title.strip()
         if issue.table_of_contents is None:
             raise cls.DoesNotExist("TableOfContents.get_items_by_title requires valid issue")
-        return cls.objects.filter(issue=issue, journal_toc__text__iexact=title).order_by("sort_order")
+        items = cls.objects.filter(issue=issue, journal_toc__text__iexact=title)
+        if not items.exists():
+            items = cls.objects.filter(cls.get_query_by_v49_title(issue, title), issue=issue)
+        return items.order_by("sort_order")
+
+    @staticmethod
+    def get_query_by_v49_title(issue, title):
+        """
+        Entrada do v49 com texto em mais de um idioma, gravada por parte
+        (ex.: "Artigos / Articles"): busca as partes pelo código da entrada
+        """
+        query = Q(pk__in=[])
+        for am_issue in AMIssue.objects.filter(new_record=issue, data__issue__has_key="v49"):
+            for item in am_issue.data["issue"]["v49"]:
+                text = (item.get("t") or "").strip()
+                if text.lower() == title.lower():
+                    query |= Q(
+                        journal_toc__collection=am_issue.collection,
+                        journal_toc__code=item.get("c"),
+                        journal_toc__text__in=[part.strip() for part in text.split("/")],
+                    )
+        return query
     
     @classmethod
     def get(cls, issue, journal_toc=None, collection=None, language=None, title=None, code=None):
