@@ -178,7 +178,7 @@ def compare_items(label, registered, input_data):
     """
     if input_data == registered:
         score = 1
-    elif label.startswith("z_") or 'finger' in label:
+    elif label.startswith("z_") or "finger" in label:
         score = 0
     elif isinstance(registered, list):
         if label == "pid_v2":
@@ -327,7 +327,7 @@ class QueryBuilderPidProviderXML:
         items = list(self.article_location_params.values())
         if any(items):
             return
-        article_titles = (self.xml_with_pre_data.get("article_titles") or [])
+        article_titles = self.xml_with_pre_data.get("article_titles") or []
         article_titles = [x for x in article_titles if x]
         items = [
             article_titles,
@@ -497,11 +497,14 @@ class QueryBuilderPidProviderXML:
         z_collab = self.adapter_data.get("z_collab")
         z_links = self.adapter_data.get("z_links")
 
-        return Q(
-            z_surnames=z_surnames,
-            z_collab=z_collab,
-            z_links=z_links,
-        ) & self.partial_body_query
+        return (
+            Q(
+                z_surnames=z_surnames,
+                z_collab=z_collab,
+                z_links=z_links,
+            )
+            & self.partial_body_query
+        )
 
     def get_article_data_query(self, issue, flexible):
         """
@@ -537,10 +540,7 @@ class QueryBuilderPidProviderXML:
             depois que seu conteúdo textual mudou.
         """
         if issue:
-            q = (
-                Q(**self.issue_params) &
-                Q(**self.article_location_params)
-            )
+            q = Q(**self.issue_params) & Q(**self.article_location_params)
             if flexible:
                 return q
             return self.article_data_query & q
