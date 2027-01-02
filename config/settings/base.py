@@ -1,6 +1,7 @@
 """
 Base settings to build other settings files upon.
 """
+
 from datetime import timedelta
 from pathlib import Path
 
@@ -44,7 +45,7 @@ LOCALE_PATHS = [str(ROOT_DIR / "locale")]
 # https://docs.djangoproject.com/en/dev/ref/settings/#databases
 DATABASES = {"default": env.db("DATABASE_URL")}
 DATABASES["default"]["ATOMIC_REQUESTS"] = True
-DATABASES["default"]["ENGINE"] = 'django_prometheus.db.backends.postgresql'
+DATABASES["default"]["ENGINE"] = "django_prometheus.db.backends.postgresql"
 # https://docs.djangoproject.com/en/stable/ref/settings/#std:setting-DEFAULT_AUTO_FIELD
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -197,7 +198,7 @@ AUTH_PASSWORD_VALIDATORS = [
 # ------------------------------------------------------------------------------
 # https://docs.djangoproject.com/en/dev/ref/settings/#middleware
 MIDDLEWARE = [
-    'django_prometheus.middleware.PrometheusBeforeMiddleware',
+    "django_prometheus.middleware.PrometheusBeforeMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -212,7 +213,7 @@ MIDDLEWARE = [
     "wagtail.contrib.redirects.middleware.RedirectMiddleware",
     "allauth.account.middleware.AccountMiddleware",
     "maintenance_mode.middleware.MaintenanceModeMiddleware",
-    'django_prometheus.middleware.PrometheusAfterMiddleware',
+    "django_prometheus.middleware.PrometheusAfterMiddleware",
     "core.middleware.UserCollectionMiddleware",
     "core.utils.profiling_tools.LightweightProfilingMiddleware",
 ]
@@ -382,9 +383,7 @@ LOGGING = {
             "format": "%(levelname)s %(asctime)s %(module)s "
             "%(process)d %(thread)d %(message)s"
         },
-        "simple": {
-            "format": '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-        },
+        "simple": {"format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s"},
     },
     "handlers": {
         "console": {
@@ -396,8 +395,8 @@ LOGGING = {
             "level": "DEBUG",
             "class": "logging.handlers.TimedRotatingFileHandler",
             "filename": ROOT_DIR / "logs" / "profiling.log",
-            "when": "H",         # Rotaciona a cada hora
-            "interval": 1,       # A cada 1 hora
+            "when": "H",  # Rotaciona a cada hora
+            "interval": 1,  # A cada 1 hora
             "backupCount": 168,  # Mantém 168 horas (7 dias)
             "formatter": "simple",
             "encoding": "utf-8",
@@ -473,7 +472,7 @@ LOGGING = {
             "propagate": False,
         },
         "opensearch": {
-            "handlers": ["console"],   # ou [] se preferir silêncio total
+            "handlers": ["console"],  # ou [] se preferir silêncio total
             "level": "INFO",
             "propagate": False,
         },
@@ -485,7 +484,26 @@ LOGGING = {
     },
     "root": {"level": "INFO", "handlers": _default_log_handlers},
 }
-PROMETHEUS_LATENCY_BUCKETS = (.1, .2, .5, .6, .8, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.5, 9.0, 12.0, 15.0, 20.0, 30.0, float("inf"))
+PROMETHEUS_LATENCY_BUCKETS = (
+    0.1,
+    0.2,
+    0.5,
+    0.6,
+    0.8,
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0,
+    6.0,
+    7.5,
+    9.0,
+    12.0,
+    15.0,
+    20.0,
+    30.0,
+    float("inf"),
+)
 PROMETHEUS_EXPORT_MIGRATIONS = env.bool("PROMETHEUS_EXPORT_MIGRATIONS", True)
 # Celery
 # ------------------------------------------------------------------------------
@@ -517,11 +535,11 @@ CELERY_RESULT_SERIALIZER = "json"
 # http://docs.celeryproject.org/en/latest/userguide/configuration.html#task-time-limit
 # Hard time limit: o worker é terminado (SIGKILL) após este tempo.
 # Deve ser MAIOR que o soft time limit.
-CELERY_TASK_TIME_LIMIT = env.int('CELERY_TASK_TIME_LIMIT', default=36000)
+CELERY_TASK_TIME_LIMIT = env.int("CELERY_TASK_TIME_LIMIT", default=36000)
 # http://docs.celeryproject.org/en/latest/userguide/configuration.html#task-soft-time-limit
 # Soft time limit: levanta SoftTimeLimitExceeded, permitindo cleanup.
 # Deve ser MENOR que o hard time limit.
-CELERY_TASK_SOFT_TIME_LIMIT = env.int('CELERY_TASK_SOFT_TIME_LIMIT', default=3600)
+CELERY_TASK_SOFT_TIME_LIMIT = env.int("CELERY_TASK_SOFT_TIME_LIMIT", default=3600)
 
 # Retomada das tasks longas (tracker.execution.resumable)
 # Tasks longas, como a coleta de artigos (article.tasks.task_harvest_articles),
@@ -569,16 +587,18 @@ MAX_QUEUE_LENGTH = env.int("MAX_QUEUE_LENGTH", default=2000)
 
 # Recicla worker após N tarefas para liberar memória e conexões de banco de dados.
 # Cada worker filho é substituído após processar este número de tarefas.
-CELERY_WORKER_MAX_TASKS_PER_CHILD = env.int('CELERY_WORKER_MAX_TASKS_PER_CHILD', default=100)
+CELERY_WORKER_MAX_TASKS_PER_CHILD = env.int(
+    "CELERY_WORKER_MAX_TASKS_PER_CHILD", default=100
+)
 
 # Limita a concorrência do Celery worker.
 # Controla quantas tarefas cada worker processa simultaneamente.
-CELERY_WORKER_CONCURRENCY = env.int('CELERY_WORKER_CONCURRENCY', default=4)
+CELERY_WORKER_CONCURRENCY = env.int("CELERY_WORKER_CONCURRENCY", default=4)
 # http://docs.celeryproject.org/en/latest/userguide/configuration.html#beat-scheduler
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 # http://docs.celeryproject.org/en/latest/userguide/configuration.html
 DJANGO_CELERY_BEAT_TZ_AWARE = False
-#CELERY PROMETHEUS DASHBOARD
+# CELERY PROMETHEUS DASHBOARD
 # https://docs.celeryq.dev/en/stable/userguide/configuration.html#worker-send-task-events
 CELERY_WORKER_SEND_TASK_EVENTS = True
 # https://docs.celeryq.dev/en/stable/userguide/configuration.html#std-setting-task_send_sent_event
@@ -587,19 +607,19 @@ CELERYD_SEND_EVENTS = True
 # Keep Django logging handlers (console/opensearch) intact in Celery workers.
 # Celery's default is to hijack the root logger, which can drop custom handlers.
 CELERY_WORKER_HIJACK_ROOT_LOGGER = False
-CE_BUCKETS=1,2.5,5,10,30,60,300,600,900,1800
+CE_BUCKETS = 1, 2.5, 5, 10, 30, 60, 300, 600, 900, 1800
 
 # Tempo em segundos para cancelar uma tarefa se ela não começar.
 # `env.int()` garante que o valor lido seja um inteiro.
-TASK_EXPIRES = env.int('TASK_EXPIRES', default=5 * 60)
+TASK_EXPIRES = env.int("TASK_EXPIRES", default=5 * 60)
 
 # Nome da fila padrão para as tarefas.
-TASK_QUEUE = env('TASK_QUEUE', default='high')
+TASK_QUEUE = env("TASK_QUEUE", default="high")
 
 # Tempo máximo em segundos que uma tarefa pode levar para ser concluída (timeout "suave").
 # `env.int()` garante que o valor lido seja um inteiro.
-TASK_TIMEOUT = env.int('TASK_TIMEOUT', default=5 * 60)
-RUN_ASYNC = env.bool('RUN_ASYNC', default=1)
+TASK_TIMEOUT = env.int("TASK_TIMEOUT", default=5 * 60)
+RUN_ASYNC = env.bool("RUN_ASYNC", default=1)
 # Celery Results
 # ------------------------------------------------------------------------------
 # https://django-celery-results.readthedocs.io/en/latest/getting_started.html
@@ -638,9 +658,9 @@ WAGTAIL_SITE_NAME = "core"
 BASE_URL = "https://core"
 
 LANGUAGES = [
-    ('pt-br', _('Português (Brasil)')),
-    ('es', _('Español')),
-    ('en', _('English')),
+    ("pt-br", _("Português (Brasil)")),
+    ("es", _("Español")),
+    ("en", _("English")),
 ]
 
 WAGTAIL_I18N_ENABLED = True
@@ -724,10 +744,14 @@ SEARCH_FACET_LIST = [
 
 MAINTENANCE_MODE = env.bool("MAINTENANCE_MODE", default=False)
 # if True the superuser will not see the maintenance-mode page
-MAINTENANCE_MODE_IGNORE_SUPERUSER = env.bool("MAINTENANCE_MODE_IGNORE_SUPERUSER", default=True)
+MAINTENANCE_MODE_IGNORE_SUPERUSER = env.bool(
+    "MAINTENANCE_MODE_IGNORE_SUPERUSER", default=True
+)
 
 # if True admin site will not be affected by the maintenance-mode page
-MAINTENANCE_MODE_IGNORE_ADMIN_SITE = env.bool("MAINTENANCE_MODE_IGNORE_ADMIN_SITE", default=False)
+MAINTENANCE_MODE_IGNORE_ADMIN_SITE = env.bool(
+    "MAINTENANCE_MODE_IGNORE_ADMIN_SITE", default=False
+)
 
 # the template that will be shown by the maintenance-mode page
 MAINTENANCE_MODE_TEMPLATE = "503.html"
@@ -749,7 +773,7 @@ ARTICLE_AVAILABILITY_CHECK_ATTEMPTS = env.int(
 ROSETTA_AUTO_COMPILE = True
 
 MODEL_TO_IMPORT_CSV = {
-    "organization": {'organization_name', 'country_code', 'city_name', 'state_name'},
+    "organization": {"organization_name", "country_code", "city_name", "state_name"},
     "researcherorcid": {
         "orcid",
         "given_names",
@@ -783,10 +807,12 @@ MONGODB_DATABASE = env.str("MONGODB_DATABASE", default="articlemeta")
 WAGTAIL_2FA_REQUIRED = env.bool("WAGTAIL_2FA_REQUIRED", default=False)
 WAGTAIL_2FA_OTP_TOTP_NAME = env.str("WAGTAIL_2FA_OTP_TOTP_NAME", default="SciELO Core")
 
-PROFILING_ENABLED = env.bool('DJANGO_PROFILING_ENABLED', default=False)
-PROFILING_LOG_SLOW_REQUESTS = env.float('DJANGO_PROFILING_LOG_SLOW_REQUESTS', default=0.2)
-PROFILING_LOG_HIGH_MEMORY = env.int('DJANGO_PROFILING_LOG_HIGH_MEMORY', default=20)
-PROFILING_LOG_ALL = env.bool('DJANGO_PROFILING_LOG_ALL', default=True)
+PROFILING_ENABLED = env.bool("DJANGO_PROFILING_ENABLED", default=False)
+PROFILING_LOG_SLOW_REQUESTS = env.float(
+    "DJANGO_PROFILING_LOG_SLOW_REQUESTS", default=0.2
+)
+PROFILING_LOG_HIGH_MEMORY = env.int("DJANGO_PROFILING_LOG_HIGH_MEMORY", default=20)
+PROFILING_LOG_ALL = env.bool("DJANGO_PROFILING_LOG_ALL", default=True)
 
 
 # LINK TO OLD SCIELO
