@@ -109,13 +109,16 @@ class EditorialBoardMemberTest(TestCase):
             editorial_board_final_year="2012-03-01",
         )
         self.assertEqual(
-            "São Paulo", editorial_board_member.researcher.affiliation.location.state.name
+            "São Paulo",
+            editorial_board_member.researcher.affiliation.location.state.name,
         )
         self.assertEqual(
-            "São Paulo", editorial_board_member.researcher.affiliation.location.city.name
+            "São Paulo",
+            editorial_board_member.researcher.affiliation.location.city.name,
         )
         self.assertEqual(
-            "Brasil", editorial_board_member.researcher.affiliation.location.country.name
+            "Brasil",
+            editorial_board_member.researcher.affiliation.location.country.name,
         )
         self.assertEqual(
             "Name of institution",
@@ -126,11 +129,17 @@ class EditorialBoardMemberTest(TestCase):
         self.assertEqual(
             "DECLARED", editorial_board_member.researcher.gender_identification_status
         )
-        self.assertEqual("Anna Taomeaome Jr.", editorial_board_member.researcher.fullname)
+        self.assertEqual(
+            "Anna Taomeaome Jr.", editorial_board_member.researcher.fullname
+        )
 
         self.assertEqual(
             "1234567890123456",
-            editorial_board_member.researcher.researcher_ids.filter(source_name="LATTES").first().identifier,
+            editorial_board_member.researcher.researcher_ids.filter(
+                source_name="LATTES"
+            )
+            .first()
+            .identifier,
         )
 
         self.assertEqual(
@@ -139,7 +148,9 @@ class EditorialBoardMemberTest(TestCase):
         )
         self.assertEqual(
             "user@dom.org",
-            editorial_board_member.researcher.researcher_ids.filter(source_name="EMAIL").first().identifier,
+            editorial_board_member.researcher.researcher_ids.filter(source_name="EMAIL")
+            .first()
+            .identifier,
         )
 
     def test_editorial_board_member_create_or_update(self):
@@ -153,8 +164,18 @@ class EditorialBoardMemberTest(TestCase):
         )
         self.assertEqual(self.researcher, editorial_board.researcher)
         self.assertEqual("Revista XXXX", editorial_board.journal.title)
-        self.assertEqual(1, EditorialBoardMember.objects.get(journal=self.journal).role_editorial_board.count())
-        self.assertEqual("editor de seção", EditorialBoardMember.objects.get(journal=self.journal).role_editorial_board.first().role.declared_role)
+        self.assertEqual(
+            1,
+            EditorialBoardMember.objects.get(
+                journal=self.journal
+            ).role_editorial_board.count(),
+        )
+        self.assertEqual(
+            "editor de seção",
+            EditorialBoardMember.objects.get(journal=self.journal)
+            .role_editorial_board.first()
+            .role.declared_role,
+        )
 
 
 class ImportFileEBMTest(TestCase):
@@ -164,7 +185,7 @@ class ImportFileEBMTest(TestCase):
         self.csv_content = """Nome do membro;Sobrenome;Periódico;Suffix;declared_person_name;CV Lattes;ORCID iD;Email;Gender;institution_city_name;institution_state_text;institution_state_acronym;institution_state_name;institution_country_text;institution_country_acronym;institution_country_name;institution_div1;institution_div2;Instituição;Cargo / instância do membro;Data
 John;Doe;Revista XXXX;Jr;John Doe;lattes;0000-0000-0000-0001;john@doe.com;M;City;State;ST;State Name;Country;CN;Country Name;Div1;Div2;Institution;Editor;2020"""
         self.factory = RequestFactory()
-   
+
     def create_editorial_file(self, csv_content):
         csv_file = SimpleUploadedFile(
             name="test.csv",
@@ -174,7 +195,7 @@ John;Doe;Revista XXXX;Jr;John Doe;lattes;0000-0000-0000-0001;john@doe.com;M;City
         document = Document.objects.create(title="Test CSV", file=csv_file)
 
         return EditorialBoardMemberFile.objects.create(attachment=document)
-    
+
     def add_messages_middleware(self, request):
         """Add session and messages middleware to the request."""
         from django.contrib.messages.middleware import MessageMiddleware
@@ -189,7 +210,7 @@ John;Doe;Revista XXXX;Jr;John Doe;lattes;0000-0000-0000-0001;john@doe.com;M;City
 
     def test_import_file_edm(self):
         editorial_file = self.create_editorial_file(self.csv_content)
-        request = self.factory.get(f"/import-ebm/?file_id={editorial_file.pk}")      
+        request = self.factory.get(f"/import-ebm/?file_id={editorial_file.pk}")
         request.user = self.user
         request.META["HTTP_REFERER"] = "/some-valid-url/"
         request = self.add_messages_middleware(request)
@@ -215,10 +236,10 @@ John;Doe;Revista XXXX;Jr;John Doe;lattes;0000-0000-0000-0001;john@doe.com;M;City
 
 class EditorialBoardMemberFormTest(TestCase):
     """Tests for the manual input form functionality"""
-    
+
     def setUp(self):
         from location.models import Country
-        
+
         self.user = User.objects.create(username="user")
         self.journal = Journal.objects.create(title="Revista Test")
         self.location = Location.create_or_update(
@@ -232,84 +253,84 @@ class EditorialBoardMemberFormTest(TestCase):
         )
         # Get the Country object for tests
         self.country = self.location.country
-    
+
     def test_manual_input_creates_researcher(self):
         """Test that manual input creates a new researcher"""
         # Create form data with manual fields
         form_data = {
-            'manual_given_names': 'João',
-            'manual_last_name': 'Silva',
-            'manual_suffix': 'Jr.',
-            'manual_institution_name': 'Universidade de São Paulo',
-            'manual_institution_acronym': 'USP',
-            'manual_institution_city': 'São Paulo',
-            'manual_institution_state': 'São Paulo',
-            'manual_institution_country': autocomplete_value(self.country),
-            'manual_orcid': '0000-0001-2345-6789',
-            'manual_lattes': '1234567890123456',  # Valid 16-digit Lattes ID
-            'manual_email': 'joao.silva@usp.br',
+            "manual_given_names": "João",
+            "manual_last_name": "Silva",
+            "manual_suffix": "Jr.",
+            "manual_institution_name": "Universidade de São Paulo",
+            "manual_institution_acronym": "USP",
+            "manual_institution_city": "São Paulo",
+            "manual_institution_state": "São Paulo",
+            "manual_institution_country": autocomplete_value(self.country),
+            "manual_orcid": "0000-0001-2345-6789",
+            "manual_lattes": "1234567890123456",  # Valid 16-digit Lattes ID
+            "manual_email": "joao.silva@usp.br",
         }
-        
+
         # Create editorial board member
         ebm = EditorialBoardMember(journal=self.journal)
-        
+
         # Create the form
         form = get_editorialboard_form(ebm, **form_data)
         self.assertTrue(form.is_valid(), form.errors)
-        
+
         # Manually call save_all to test the logic
         saved_instance = form.save_all(self.user)
-        
+
         # Verify researcher was created
         self.assertIsNotNone(saved_instance.researcher)
-        self.assertEqual(saved_instance.researcher.given_names, 'João')
-        self.assertEqual(saved_instance.researcher.last_name, 'Silva')
-        self.assertEqual(saved_instance.researcher.suffix, 'Jr.')
-        
+        self.assertEqual(saved_instance.researcher.given_names, "João")
+        self.assertEqual(saved_instance.researcher.last_name, "Silva")
+        self.assertEqual(saved_instance.researcher.suffix, "Jr.")
+
         # Verify affiliation was created
         self.assertIsNotNone(saved_instance.researcher.affiliation)
-        self.assertEqual(saved_instance.researcher.affiliation.name, 'Universidade de São Paulo')
+        self.assertEqual(
+            saved_instance.researcher.affiliation.name, "Universidade de São Paulo"
+        )
 
         # Verify ORCID was created and linked
         self.assertIsNotNone(saved_instance.researcher.orcid)
-        self.assertEqual(saved_instance.researcher.orcid.orcid, '0000-0001-2345-6789')
+        self.assertEqual(saved_instance.researcher.orcid.orcid, "0000-0001-2345-6789")
 
         # Verify Lattes ID was created and linked
         lattes_ids = ResearcherIds.objects.filter(
-            researcher=saved_instance.researcher,
-            source_name='LATTES'
+            researcher=saved_instance.researcher, source_name="LATTES"
         )
         self.assertEqual(
-            list(lattes_ids.values_list('identifier', flat=True)), ['1234567890123456']
+            list(lattes_ids.values_list("identifier", flat=True)), ["1234567890123456"]
         )
 
         # Verify Email was created and linked
         email_ids = ResearcherIds.objects.filter(
-            researcher=saved_instance.researcher,
-            source_name='EMAIL'
+            researcher=saved_instance.researcher, source_name="EMAIL"
         )
         self.assertEqual(
-            list(email_ids.values_list('identifier', flat=True)), ['joao.silva@usp.br']
+            list(email_ids.values_list("identifier", flat=True)), ["joao.silva@usp.br"]
         )
-    
+
     def test_manual_input_without_researcher_requires_names(self):
         """Test that form validation requires names when no researcher selected"""
         # Create form data without required fields
         form_data = {
-            'manual_institution_name': 'Universidade de São Paulo',
+            "manual_institution_name": "Universidade de São Paulo",
         }
-        
+
         ebm = EditorialBoardMember(journal=self.journal)
         form = get_editorialboard_form(ebm, **form_data)
-        
+
         # LANGUAGE_CODE é pt-br; verifica a mensagem original
         with translation.override("en"):
             # Test that clean adds the expected validation error
             self.assertFalse(form.is_valid())
-            
+
             # Verify the error message content
-            self.assertIn('given names and last name', str(form.non_field_errors()))
-    
+            self.assertIn("given names and last name", str(form.non_field_errors()))
+
     def test_existing_researcher_selection_skips_manual_input(self):
         """Test that selecting existing researcher skips manual input processing"""
         # Create an existing researcher
@@ -319,7 +340,7 @@ class EditorialBoardMemberFormTest(TestCase):
             acronym="TU",
             location=self.location,
         )
-        
+
         existing_researcher = NewResearcher.get_or_create(
             self.user,
             given_names="Maria",
@@ -327,22 +348,22 @@ class EditorialBoardMemberFormTest(TestCase):
             suffix="",
             affiliation=organization,
         )
-        
+
         # Create form data with both researcher and manual fields
         ebm = EditorialBoardMember(journal=self.journal)
         form = get_editorialboard_form(
             ebm,
             researcher=autocomplete_value(existing_researcher),
-            manual_given_names='João',
-            manual_last_name='Silva',
+            manual_given_names="João",
+            manual_last_name="Silva",
         )
         self.assertTrue(form.is_valid(), form.errors)
         saved_instance = form.save_all(self.user)
-        
+
         # Verify that existing researcher is used (not manual input)
-        self.assertEqual(saved_instance.researcher.given_names, 'Maria')
-        self.assertEqual(saved_instance.researcher.last_name, 'Santos')
-    
+        self.assertEqual(saved_instance.researcher.given_names, "Maria")
+        self.assertEqual(saved_instance.researcher.last_name, "Santos")
+
     def test_invalid_orcid_format_raises_error(self):
         """Test that invalid ORCID format raises ValidationError"""
         from django.core.exceptions import ValidationError
@@ -353,27 +374,27 @@ class EditorialBoardMemberFormTest(TestCase):
         # (clean_orcid valida somente o formato; o dígito verificador é
         # validado por ResearcherOrcid.validate_orcid)
         invalid_orcids = [
-            '0000-0001-2345-678',   # Too short
-            '0000-0001-2345-67890', # Too long
-            'invalid-orcid',        # Invalid format
+            "0000-0001-2345-678",  # Too short
+            "0000-0001-2345-67890",  # Too long
+            "invalid-orcid",  # Invalid format
         ]
-        
+
         for invalid_orcid in invalid_orcids:
             with self.assertRaises(ValidationError):
                 clean_orcid(invalid_orcid)
-        
+
         # Test valid ORCID formats
         valid_orcids = [
-            '0000-0001-2345-6789',
-            '0000-0002-9999-999X',
-            'https://orcid.org/0000-0001-2345-6789',
-            'http://orcid.org/0000-0002-9999-999X',
+            "0000-0001-2345-6789",
+            "0000-0002-9999-999X",
+            "https://orcid.org/0000-0001-2345-6789",
+            "http://orcid.org/0000-0002-9999-999X",
         ]
-        
+
         for valid_orcid in valid_orcids:
             cleaned = clean_orcid(valid_orcid)
             self.assertIsNotNone(cleaned)
-            self.assertRegex(cleaned, r'^\d{4}-\d{4}-\d{4}-\d{3}[0-9X]$')
+            self.assertRegex(cleaned, r"^\d{4}-\d{4}-\d{4}-\d{3}[0-9X]$")
 
 
 class EditorialBoardHTMLCollectTest(TestCase):
@@ -418,7 +439,9 @@ class EditorialBoardHTMLCollectTest(TestCase):
                 anchor=True,
             )
 
-        self.assertEqual("https://www.scl.org/revistas/aaba/eedboard.htm", session.calls[0])
+        self.assertEqual(
+            "https://www.scl.org/revistas/aaba/eedboard.htm", session.calls[0]
+        )
         obj = EditorialBoardHTML.objects.get(
             scielo_journal=self.items["scl"], language="es"
         )
