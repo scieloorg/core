@@ -16,6 +16,7 @@ from contextlib import contextmanager
 
 from celery.exceptions import SoftTimeLimitExceeded
 
+from tracker.execution.dispatch import BrokerUnavailableError
 from tracker.models import TaskTracker, UnexpectedEvent
 
 
@@ -115,12 +116,14 @@ class TaskExecution:
     @contextmanager
     def recording_errors(self, item=None):
         """
-        Registra o erro de um item sem interromper o laço. O
-        ``SoftTimeLimitExceeded`` segue adiante, para a retomada.
+        Registra o erro de um item sem interromper o laço. Seguem adiante,
+        para a retomada, o ``SoftTimeLimitExceeded`` e o
+        ``BrokerUnavailableError`` (sem broker, todos os itens seguintes
+        também falhariam).
         """
         try:
             yield
-        except SoftTimeLimitExceeded:
+        except (SoftTimeLimitExceeded, BrokerUnavailableError):
             raise
         except Exception:
             self.add_exception(traceback.format_exc(), item=item)
