@@ -286,7 +286,9 @@ class Resumption:
             {
                 "operation": f"Stopped by {self.stopped_by}: continuation scheduled",
                 "total_pending": sum(
-                    len(value) for value in checkpoint.values() if isinstance(value, list)
+                    len(value)
+                    for value in checkpoint.values()
+                    if isinstance(value, list)
                 ),
                 "continuation_task_id": progress["continuation_task_id"],
             }
