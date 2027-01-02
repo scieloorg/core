@@ -20,8 +20,7 @@ from tracker.execution.dispatch import BrokerUnavailableError
 from tracker.models import TaskTracker, UnexpectedEvent
 
 
-class NothingToProcess(Exception):
-    ...
+class NothingToProcess(Exception): ...
 
 
 class AlreadyResumedError(Ignore):
@@ -188,9 +187,7 @@ class TaskExecution:
         retorna o rótulo "#N".
         """
         number = f"#{len(self.steps) + 1}"
-        values = {
-            "elapsed": self._format_seconds(time.monotonic() - self._started)
-        }
+        values = {"elapsed": self._format_seconds(time.monotonic() - self._started)}
         values.update(content or {})
         self.steps.append({f"{number} {title}": values})
         return number
@@ -373,7 +370,12 @@ class TaskExecution:
         return str(value)
 
     def finish(
-        self, exception=None, exc_traceback=None, data=None, continued=False, progress=None
+        self,
+        exception=None,
+        exc_traceback=None,
+        data=None,
+        continued=False,
+        progress=None,
     ):
         """
         Persiste o resultado no TaskTracker. ``continued``: a execução parou
@@ -418,13 +420,15 @@ class TaskExecution:
     def _detail(self, result, data=None):
         """``detail`` da execução, com ``result`` no resumo."""
         summary = dict(self.stats)
-        summary.update({
-            "result": result,
-            "duration": self._format_seconds(time.monotonic() - self._started),
-            "total_to_process": self.total_to_process,
-            "total_processed": self.total_processed,
-            "total_errors": self.errors_count,
-        })
+        summary.update(
+            {
+                "result": result,
+                "duration": self._format_seconds(time.monotonic() - self._started),
+                "total_to_process": self.total_to_process,
+                "total_processed": self.total_processed,
+                "total_errors": self.errors_count,
+            }
+        )
         if self.first_status:
             # distribuição de status antes e depois da execução
             summary["status"] = {
