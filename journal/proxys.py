@@ -25,18 +25,14 @@ class JournalProxyEditor(Journal):
 
     panels_scope_and_about = [
         InlinePanel("mission", label=_("Mission")),
-
         # SOBRE O PERIÓDICO - 01 - brief history
         InlinePanel("history", label=_("Brief History")),
-
         # SOBRE O PERIÓDICO - 05 - focus and scope
         InlinePanel("focus", label=_("Focus and Scope")),
-
         # SOBRE O PERIÓDICO - 07a - Fontes de Indexação padronizadas
         AutocompletePanel("indexed_at"),
         # SOBRE O PERIÓDICO - 07b - Fontes de Indexação adicionais / não padronizadas
         AutocompletePanel("additional_indexed_at"),
-
         # Campos não devem ficar visíveis para o perfil da equipe editorial / editores
         # AutocompletePanel("subject"),
         # InlinePanel("thematic_area", label=_("Thematic Areas")),
@@ -57,16 +53,12 @@ class JournalProxyEditor(Journal):
     panels_website = [
         # SOBRE O PERIÓDICO - 09 - Websites e Mídias Sociais
         InlinePanel("social_networks", label=_("Social Network")),
-        
         # SOBRE O PERIÓDICO - 09b - Websites
         FieldPanel("submission_online_url"),
-        
         # SOBRE O PERIÓDICO - 09c - Websites
         FieldPanel("journal_url"),
-        
         # SOBRE O PERIÓDICO - 09d - Websites
         FieldPanel("logo", heading=_("Logo")),
-        
         # SOBRE O PERIÓDICO - 10a - Contato
         FieldPanel("contact_name"),
         # SOBRE O PERIÓDICO - 10b - Contato
@@ -75,7 +67,6 @@ class JournalProxyEditor(Journal):
         AutocompletePanel("contact_location"),
         # SOBRE O PERIÓDICO - 10d - Contato
         InlinePanel("journal_email", label=_("Contact e-mail")),
-
         # Campos não devem ficar visíveis para o perfil da equipe editorial / editores
         # InlinePanel("related_journal_urls", label=_("Journal Urls")),
         # FieldPanel("main_collection"),
@@ -103,22 +94,18 @@ class JournalProxyPanelPolicy(Journal):
     panels_open_science = [
         # SOBRE O PERIÓDICO - 02 - journal declares it is open access
         InlinePanel("open_access_text", label=_("Open Access")),
-
         # SOBRE O PERIÓDICO - 03a - Conformidade com a Ciência Aberta - formulário de auto declaração
         InlinePanel("open_science_form_files", label=_("Open Science accordance form")),
-        
         # about_the_journal - 03b - Conformidade com a Ciência Aberta - declaração de conformidade
         InlinePanel(
             "open_science_compliance",
             label=_("Open Science Compliance"),
         ),
-
         # SOBRE O PERIÓDICO - 04 - Ética na Publicação
         InlinePanel(
             "ethics",
             label=_("Ethics"),
         ),
-
         # Campos não devem ficar visíveis para o perfil da equipe editorial / editores
         # FieldPanel("open_access"),
         # FieldPanel("url_oa"),
@@ -129,43 +116,35 @@ class JournalProxyPanelPolicy(Journal):
     panels_policy = [
         # POLÍTICA EDITORIAL - 01 - Preprints
         InlinePanel("preprint", label=_("Preprint")),
-
         # POLÍTICA EDITORIAL - 02 - Peer review
         InlinePanel("peer_review", label=_("Peer review")),
-
         # POLÍTICA EDITORIAL - 03 - Dados Abertos
         InlinePanel("open_data", label=_("Open data")),
-
         # POLÍTICA EDITORIAL - 04 - Cobrança de Taxas
         InlinePanel(
             "fee_charging",
             label=_("Fee Charging"),
         ),
-
         # POLÍTICA EDITORIAL - 05 - Política de Ética e Más condutas, Errata e Retratação
         InlinePanel(
             "policies",
             label=_("Retraction Policy | Ethics and Misconduct Policy"),
         ),
-
         # about_the_journal - 06 - Preservação Digital - texto + link - poderia estar fixo no template html?
         InlinePanel(
             "digital_preservation",
             label=_("Digital Preservation"),
         ),
-
         # POLÍTICA EDITORIAL - 06 - Política sobre Conflito de Interesses
         InlinePanel(
             "conflict_policy",
             label=_("Conflict of interest policy"),
         ),
-
         # POLÍTICA EDITORIAL - 07 - Adoção de softwares de verificação de similaridade
         InlinePanel(
             "software_adoption",
             label=_("Similarity Verification Software Adoption"),
         ),
-
         # POLÍTICA EDITORIAL - 08 - Adoção de softwares uso de recursos de Inteligência Artificial
         # Uso por autores
         # Responsabilidade e transparência
@@ -176,19 +155,16 @@ class JournalProxyPanelPolicy(Journal):
             "artificial_intelligence",
             label=_("Artificial Intelligence"),
         ),
-
         # POLÍTICA EDITORIAL - 09 - Questões de Sexo e Gênero
         InlinePanel(
             "gender_issues",
             label=_("Gender Issues"),
         ),
-
         # POLÍTICA EDITORIAL - 10 - Comitê de Ética
         InlinePanel(
             "ethics_committee",
             label=_("Ethics Committee"),
         ),
-        
         # POLÍTICA EDITORIAL - 11a - detentor dos direitos autorais
         InlinePanel(
             "copyright",
@@ -198,28 +174,23 @@ class JournalProxyPanelPolicy(Journal):
             "copyright_holder_history",
             label=_("Copyright Holder"),
         ),
-
         # POLÍTICA EDITORIAL - 12 - Propriedade Intelectual e Termos de uso - Responsabilidade do site
         InlinePanel(
             "website_responsibility",
             label=_("Intellectual Property / Terms of use / Website responsibility"),
         ),
-        
         # POLÍTICA EDITORIAL - 13 - Propriedade Intelectual e Termos de uso - Responsabilidade do autor
         InlinePanel(
             "author_responsibility",
             label=_("Intellectual Property / Terms of use / Author responsibility"),
         ),
-
-        # POLÍTICA EDITORIAL - 14 - Patrocinadores e Agências de Fomento 
+        # POLÍTICA EDITORIAL - 14 - Patrocinadores e Agências de Fomento
         InlinePanel("sponsor_history", label=_("Sponsor")),
-
         # POLÍTICA EDITORIAL - 15 - Política de Atualização (Crossmark)
         InlinePanel(
             "crossmark_policy",
             label=_("Update Policy (Crossmark)"),
         ),
-        
         # Campos não devem ficar visíveis para o perfil da equipe editorial / editores
         # AutocompletePanel("digital_pa"),
         # InlinePanel(
@@ -257,46 +228,40 @@ class JournalProxyPanelInstructionsForAuthors(Journal):
             "authors_contributions",
             label=_("Authors Contributions"),
         ),
-        
         # INSTRUÇÕES AOS AUTORES - 03 - Formato de Envio dos Artigos
         FieldPanel("format_check_list"),
-        
-        # INSTRUÇÕES AOS AUTORES - 04 - Ativos Digitais 
+        # INSTRUÇÕES AOS AUTORES - 04 - Ativos Digitais
         InlinePanel(
             "digital_assets",
             label=_("Digital Assets"),
         ),
-
         # INSTRUÇÕES AOS AUTORES - 05 - Citações e Referências
         InlinePanel(
             "citations_and_references",
             label=_("Citations and References"),
         ),
-
         # INSTRUÇÕES AOS AUTORES - 06 - Declaração de Financiamento
         InlinePanel(
             "financing_statement",
             label=_("Financing Statement"),
         ),
-
         # INSTRUÇÕES AOS AUTORES - 07 - Informações Adicionais
         InlinePanel(
             "additional_information",
             label=_("Additional Information"),
         ),
-
         # Campos não devem ficar visíveis para o perfil da equipe editorial / editores
-        # INSTRUÇÕES AOS AUTORES - 0? - 
+        # INSTRUÇÕES AOS AUTORES - 0? -
         # InlinePanel(
         #     "preparing_manuscript",
         #     label=_("Preparing Manuscript"),
         # ),
-        # INSTRUÇÕES AOS AUTORES - 0? - 
+        # INSTRUÇÕES AOS AUTORES - 0? -
         # InlinePanel(
         #     "supp_docs_submission",
         #     label=_("Supplementary Documents Required for Submission"),
         # ),
-        # INSTRUÇÕES AOS AUTORES - 0? - 
+        # INSTRUÇÕES AOS AUTORES - 0? -
         # InlinePanel(
         #     "acknowledgements",
         #     label=_("Acknowledgements"),
