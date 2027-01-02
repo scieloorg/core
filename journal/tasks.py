@@ -2,12 +2,12 @@ import logging
 import sys
 from io import BytesIO
 
-from PIL import Image as PilImage
 from celery import group
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.db.models import Count, Prefetch
+from PIL import Image as PilImage
 from wagtail.images.models import Image
 
 from collection.models import Collection
@@ -25,11 +25,11 @@ from journal.models import (
 from journal.sources import classic_website
 from journal.sources.am_data_extraction import extract_value
 from journal.sources.am_field_names import correspondencia_journal
-from journal.sources.classic_website_page import extract_section, fetch_pages
 from journal.sources.article_meta import (
     _register_journal_data,
     process_journal_article_meta,
 )
+from journal.sources.classic_website_page import extract_section, fetch_pages
 from tracker.models import UnexpectedEvent
 
 User = get_user_model()
@@ -161,7 +161,9 @@ def _build_logo_url(collection, journal_acron):
         logger.warning(f"Collection {collection.acron3} has no domain defined")
         return None
     if not journal_acron:
-        logger.warning(f"Journal with collection {collection.acron3} has no acronym defined")
+        logger.warning(
+            f"Journal with collection {collection.acron3} has no acronym defined"
+        )
         return None
     domain = collection.base_url
     collection_acron3 = collection.acron3
@@ -179,11 +181,11 @@ def fetch_and_process_journal_logo(
     username=None,
 ):
     EXT_MAP = {
-        'JPEG': '.jpg',
-        'GIF': '.gif',
-        'PNG': '.png',
-        'WEBP': '.webp',
-        'ICO': '.ico',
+        "JPEG": ".jpg",
+        "GIF": ".gif",
+        "PNG": ".png",
+        "WEBP": ".webp",
+        "ICO": ".ico",
     }
     try:
         journal = Journal.objects.prefetch_related(
@@ -212,17 +214,19 @@ def fetch_and_process_journal_logo(
             img_bytes = BytesIO(response)
             with PilImage.open(img_bytes) as pil_img:
                 real_format = pil_img.format  # 'JPEG', 'GIF', etc
-                correct_ext = EXT_MAP.get(real_format, '.jpg')
-            
+                correct_ext = EXT_MAP.get(real_format, ".jpg")
+
         except Exception as e:
-            logger.warning(f"Could not detect image format for {journal_acron}: {e}. Falling back to .jpg")
-            correct_ext = '.jpg'
+            logger.warning(
+                f"Could not detect image format for {journal_acron}: {e}. Falling back to .jpg"
+            )
+            correct_ext = ".jpg"
         finally:
             try:
                 img_bytes.seek(0)  # reset após leitura do Pillow
             except Exception:
                 pass
-        
+
         # O acrônimo se repete entre coleções; a imagem precisa ser única por coleção.
         logo_title = f"{collection.acron3}_{journal_acron}"
         logo_filename = f"{logo_title}_logo{correct_ext}"
@@ -374,7 +378,7 @@ def task_export_journals_to_articlemeta(
 ):
     """
     Export journals to ArticleMeta Database with flexible filtering.
-    
+
     Args:
         collection_acron_list: Filter by collections acronyms (e.g., ['scl', 'mex'])
         journal_acron_list: Filter by journal acronyms
@@ -384,16 +388,16 @@ def task_export_journals_to_articlemeta(
         force_update: Force update existing records
         user_id: User ID for authentication
         username: Username for authentication
-    
+
     Returns:
         dict: Result of bulk export operation
-    
+
     Raises:
         Exception: Any unexpected error during export
     """
     try:
         user = _get_user(self.request, username=username, user_id=user_id)
-        
+
         result = controller.bulk_export_journals_to_articlemeta(
             user=user,
             collection_acron_list=collection_acron_list,
@@ -403,12 +407,12 @@ def task_export_journals_to_articlemeta(
             days_to_go_back=days_to_go_back,
             force_update=force_update,
         )
-        
+
         return result
-        
+
     except Exception as e:
         exc_type, exc_value, exc_traceback = sys.exc_info()
-        
+
         UnexpectedEvent.create(
             exception=e,
             exc_traceback=exc_traceback,
@@ -422,10 +426,10 @@ def task_export_journals_to_articlemeta(
                 "force_update": force_update,
                 "user_id": user_id,
                 "username": username,
-                "task_id": self.request.id if hasattr(self.request, 'id') else None,
+                "task_id": self.request.id if hasattr(self.request, "id") else None,
             },
         )
-        
+
         # Re-raise para que o Celery possa tratar a exceção adequadamente
         raise
 
@@ -440,41 +444,46 @@ def task_replace_institution_by_raw_institution(
 ):
     """
     Task to populate RawOrganizationMixin fields from AMJournal records.
-    
+
     This task extracts institution data from journal.models.AMJournal records and
     populates the raw organization fields in PublisherHistory, OwnerHistory,
     CopyrightHolderHistory, and SponsorHistory.
-    
+
     Args:
         username: User name for authentication
         user_id: User ID for authentication
         collection_acron_list: List of collection acronyms to filter journals
         journal_issns: List of journal ISSNs to filter journals
-    
+
     Returns:
         Dict with processing statistics
     """
     from journal.sources.am_data_extraction import extract_value
-    
+
     user = _get_user(self.request, username=username, user_id=user_id)
-    
+
     try:
         params = {}
         # Filter by collection if provided
         if collection_acron_list:
             from collection.models import Collection
+
             collections = Collection.objects.filter(acron3__in=collection_acron_list)
             params["collection__in"] = collections
-        
+
         # Filter by journal ISSN if provided
         if journal_issns:
             params["pid__in"] = journal_issns
-        
+
         processed_count = 0
         error_count = 0
-        
+
         # AMJournal que não aceita dados do ArticleMeta não atualiza Journal
-        for am_journal in AMJournal.objects.filter(**params).exclude(allow_import_from_am=False).iterator():
+        for am_journal in (
+            AMJournal.objects.filter(**params)
+            .exclude(allow_import_from_am=False)
+            .iterator()
+        ):
             try:
                 # Extract data from AMJournal
                 data = am_journal.data
@@ -482,12 +491,11 @@ def task_replace_institution_by_raw_institution(
                 # Skip if no data
                 if not data:
                     continue
-                
+
                 # Get the corresponding journal
                 try:
                     scielo_journal = SciELOJournal.objects.get(
-                        issn_scielo=am_journal.pid,
-                        collection=am_journal.collection
+                        issn_scielo=am_journal.pid, collection=am_journal.collection
                     )
                     journal = scielo_journal.journal
                 except SciELOJournal.DoesNotExist:
@@ -496,24 +504,24 @@ def task_replace_institution_by_raw_institution(
                         f"collection={am_journal.collection}"
                     )
                     continue
-                
+
                 # Extract publisher/owner data
                 publisher = extract_value(data.get("publisher"))
                 publisher_country = extract_value(data.get("publisher_country"))
                 publisher_state = extract_value(data.get("publisher_state"))
                 publisher_city = extract_value(data.get("publisher_city"))
-                
+
                 # Extract sponsor data
                 sponsor = extract_value(data.get("sponsors"))
-                
+
                 # Extract copyright holder data
                 copyright_holder = extract_value(data.get("copyrighter"))
-                
+
                 # Update PublisherHistory and OwnerHistory records
                 if publisher:
                     if isinstance(publisher, str):
                         publisher = [publisher]
-                    
+
                     # Filter non-empty publisher names
                     for _publisher in publisher:
                         if not _publisher:
@@ -536,12 +544,12 @@ def task_replace_institution_by_raw_institution(
                             raw_state_name=publisher_state,
                             raw_city_name=publisher_city,
                         )
-                
+
                 # Update SponsorHistory records
                 if sponsor:
                     if isinstance(sponsor, str):
                         sponsor = [sponsor]
-                    
+
                     for _sponsor in sponsor:
                         if not _sponsor:
                             continue
@@ -551,12 +559,12 @@ def task_replace_institution_by_raw_institution(
                             location=None,
                             raw_institution_name=_sponsor,
                         )
-                
+
                 # Update CopyrightHolderHistory records
                 if copyright_holder:
                     if isinstance(copyright_holder, str):
                         copyright_holder = [copyright_holder]
-                    
+
                     for _copyright_holder in copyright_holder:
                         if not _copyright_holder:
                             continue
@@ -568,7 +576,7 @@ def task_replace_institution_by_raw_institution(
                         )
 
                 processed_count += 1
-                
+
             except Exception as e:
                 error_count += 1
                 exc_type, exc_value, exc_traceback = sys.exc_info()
@@ -579,24 +587,24 @@ def task_replace_institution_by_raw_institution(
                         "task": "task_replace_institution_by_raw_institution",
                         "am_journal_id": am_journal.id,
                         "pid": am_journal.pid,
-                        "collection": str(am_journal.collection) if am_journal.collection else None,
+                        "collection": (
+                            str(am_journal.collection)
+                            if am_journal.collection
+                            else None
+                        ),
                     },
                 )
-                logger.error(
-                    f"Error processing AMJournal {am_journal.id}: {e}"
-                )
-        
+                logger.error(f"Error processing AMJournal {am_journal.id}: {e}")
+
         result = {
             "processed_count": processed_count,
             "error_count": error_count,
         }
-        
-        logger.info(
-            f"task_replace_institution_by_raw_institution completed: {result}"
-        )
-        
+
+        logger.info(f"task_replace_institution_by_raw_institution completed: {result}")
+
         return result
-        
+
     except Exception as e:
         exc_type, exc_value, exc_traceback = sys.exc_info()
         UnexpectedEvent.create(
@@ -624,17 +632,17 @@ def task_export_journal_to_articlemeta(
 ):
     """
     Export a single journal to ArticleMeta Database.
-    
+
     Args:
         journal_acron: Journal acronym to export
         collection_acron: Collection acronym
         force_update: Force update existing records (default: True)
         user_id: User ID for authentication
         username: Username for authentication
-    
+
     Returns:
         dict: Result of bulk export operation
-    
+
     Raises:
         Exception: Any unexpected error during export
     """
@@ -644,23 +652,23 @@ def task_export_journal_to_articlemeta(
             raise ValueError("journal_acron is required")
         if not collection_acron:
             raise ValueError("collection_acron is required")
-        
+
         user = _get_user(self.request, username=username, user_id=user_id)
-        
+
         result = controller.bulk_export_journals_to_articlemeta(
             user=user,
             collection_acron_list=[collection_acron],
             journal_acron_list=[journal_acron],
             force_update=force_update,
         )
-        
+
         return result
-        
+
     except ValueError as e:
         # Para erros de validação, registra mas não re-raise
         # pois são erros esperados de uso incorreto
         exc_type, exc_value, exc_traceback = sys.exc_info()
-        
+
         UnexpectedEvent.create(
             exception=e,
             exc_traceback=exc_traceback,
@@ -671,17 +679,17 @@ def task_export_journal_to_articlemeta(
                 "force_update": force_update,
                 "user_id": user_id,
                 "username": username,
-                "task_id": self.request.id if hasattr(self.request, 'id') else None,
+                "task_id": self.request.id if hasattr(self.request, "id") else None,
                 "error_type": "validation_error",
             },
         )
-        
+
         # Re-raise ValueError para que o Celery marque a task como falha
         raise
-        
+
     except Exception as e:
         exc_type, exc_value, exc_traceback = sys.exc_info()
-        
+
         UnexpectedEvent.create(
             exception=e,
             exc_traceback=exc_traceback,
@@ -692,11 +700,11 @@ def task_export_journal_to_articlemeta(
                 "force_update": force_update,
                 "user_id": user_id,
                 "username": username,
-                "task_id": self.request.id if hasattr(self.request, 'id') else None,
+                "task_id": self.request.id if hasattr(self.request, "id") else None,
                 "error_type": "unexpected_error",
             },
         )
-        
+
         # Re-raise para que o Celery possa tratar a exceção adequadamente
         raise
 
@@ -814,7 +822,8 @@ def fetch_classic_website_page_html(
         raw_html = result["raw_html"]
         obj = model.record(
             scielo_journal,
-            extracted_html=raw_html and extract_section(raw_html, anchor and model.anchor),
+            extracted_html=raw_html
+            and extract_section(raw_html, anchor and model.anchor),
             **result,
         )
         saved.append({"id": obj.id, "status": obj.status, "language": obj.language})
