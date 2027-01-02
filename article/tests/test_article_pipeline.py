@@ -255,14 +255,19 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
 
     @override_settings(BROKER_MAX_WAIT=60, BROKER_RETRY_INTERVAL=5)
     def test_waits_for_the_broker_and_sends_the_same_document(self):
-        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
-             patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder, \
-             patch("tracker.execution.dispatch.time.sleep") as mock_sleep, \
-             patch(f"{MODULE_PATH}.task_process_article_pipeline") as mock_pipeline:
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, patch(
+            f"{MODULE_PATH}.ArticleIteratorBuilder"
+        ) as MockBuilder, patch(
+            "tracker.execution.dispatch.time.sleep"
+        ) as mock_sleep, patch(
+            f"{MODULE_PATH}.task_process_article_pipeline"
+        ) as mock_pipeline:
             mock_get_user.return_value = make_user()
-            MockBuilder.return_value.from_harvest.return_value = iter([
-                {"xml_url": "http://a", "collection_acron": "scl", "pid": "S1"},
-            ])
+            MockBuilder.return_value.from_harvest.return_value = iter(
+                [
+                    {"xml_url": "http://a", "collection_acron": "scl", "pid": "S1"},
+                ]
+            )
             mock_pipeline.apply_async.side_effect = [OperationalError("down"), None]
 
             task_harvest_articles(collection_acron_list=["scl"])
@@ -271,7 +276,8 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
             [
                 c.kwargs["kwargs"]["pid"]
                 for c in mock_pipeline.apply_async.call_args_list
-            ], ["S1", "S1"]
+            ],
+            ["S1", "S1"],
         )
         mock_sleep.assert_called_once_with(5)
         self.assertEqual(self.tracker.total_processed, 1)
@@ -287,10 +293,11 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
             ],
             checkpoint=checkpoint,
         )
-        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
-             patch(f"{MODULE_PATH}.ArticleIteratorBuilder", side_effect=builder.build), \
-             patch(f"{MODULE_PATH}.UnexpectedEvent") as MockEvent, \
-             patch(f"{MODULE_PATH}.task_process_article_pipeline") as mock_pipeline:
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, patch(
+            f"{MODULE_PATH}.ArticleIteratorBuilder", side_effect=builder.build
+        ), patch(f"{MODULE_PATH}.UnexpectedEvent") as MockEvent, patch(
+            f"{MODULE_PATH}.task_process_article_pipeline"
+        ) as mock_pipeline:
             mock_get_user.return_value = make_user()
             mock_pipeline.apply_async.side_effect = OperationalError("down")
             with self.assertRaises(BrokerUnavailableError):
@@ -308,11 +315,13 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
             items=[{"xml_url": "http://a", "collection_acron": "scl", "pid": "S1"}],
             checkpoint={"scl|": {"page": 2}},
         )
-        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
-             patch(f"{MODULE_PATH}.ArticleIteratorBuilder", side_effect=builder.build), \
-             patch(f"{MODULE_PATH}.task_process_article_pipeline"), \
-             patch(f"{MODULE_PATH}.queue_is_full", return_value=True), \
-             patch.object(task_harvest_articles, "apply_async") as mock_apply:
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, patch(
+            f"{MODULE_PATH}.ArticleIteratorBuilder", side_effect=builder.build
+        ), patch(f"{MODULE_PATH}.task_process_article_pipeline"), patch(
+            f"{MODULE_PATH}.queue_is_full", return_value=True
+        ), patch.object(
+            task_harvest_articles, "apply_async"
+        ) as mock_apply:
             mock_get_user.return_value = make_user()
             task_harvest_articles(collection_acron_list=["scl"])
 
@@ -449,8 +458,9 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
 
     def test_continuation_reads_the_checkpoint_of_the_parent(self):
         self.parent.checkpoint = {"harvest": {"scl|": {"page": 68}}}
-        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
-             patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder:
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, patch(
+            f"{MODULE_PATH}.ArticleIteratorBuilder"
+        ) as MockBuilder:
             mock_get_user.return_value = make_user()
             MockBuilder.return_value.from_harvest.return_value = iter([])
             task_harvest_articles(
@@ -507,7 +517,9 @@ class TestTaskHarvestArticlesTimeout(HarvestTestMixin, unittest.TestCase):
 
             task_harvest_articles(collection_acron_list=["scl"], timeout=7)
 
-        self.assertEqual(mock_pipeline.apply_async.call_args.kwargs["kwargs"]["timeout"], 7)
+        self.assertEqual(
+            mock_pipeline.apply_async.call_args.kwargs["kwargs"]["timeout"], 7
+        )
 
 
 # =======================================================================
@@ -526,7 +538,9 @@ class TestTaskDispatchArticles(unittest.TestCase):
 
             task_dispatch_articles(timeout=7)
 
-        self.assertEqual(mock_pipeline.apply_async.call_args.kwargs["kwargs"]["timeout"], 7)
+        self.assertEqual(
+            mock_pipeline.apply_async.call_args.kwargs["kwargs"]["timeout"], 7
+        )
 
     def test_dispatches_across_all_three_sources(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
