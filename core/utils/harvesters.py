@@ -121,7 +121,9 @@ class AMHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
         self.offset = offset or 0
         self.max_consecutive_errors = max_consecutive_errors
         self.record_type = record_type
-        self.base_url = f"https://articlemeta.scielo.org/api/v1/{self.record_type}/identifiers"
+        self.base_url = (
+            f"https://articlemeta.scielo.org/api/v1/{self.record_type}/identifiers"
+        )
         self.collection_acron = collection_acron
         self.from_date = from_date or "1997-01-01"
         self.until_date = until_date or datetime.utcnow().isoformat()[:10]
@@ -347,9 +349,7 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
         # excluiria os documentos atualizados no próprio dia.
         # Truncada em segundos: documentos atualizados na fração de segundo
         # final ficam para a próxima coleta.
-        self.until_date = until_date or datetime.utcnow().isoformat(
-            timespec="seconds"
-        )
+        self.until_date = until_date or datetime.utcnow().isoformat(timespec="seconds")
         self.limit = limit or 100
         self.timeout = timeout or 5
         self.verify = verify
@@ -582,10 +582,7 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
             return None
 
         try:
-            return datetime.fromisoformat(date_str).isoformat(
-                timespec="microseconds"
-            )
+            return datetime.fromisoformat(date_str).isoformat(timespec="microseconds")
         except (ValueError, TypeError) as e:
             logging.warning(f"Failed to parse ISO date '{date_str}': {e}")
             return None
-
