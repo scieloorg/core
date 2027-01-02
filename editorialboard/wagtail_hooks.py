@@ -2,7 +2,11 @@ from django.http import HttpResponseRedirect
 from django.utils.translation import gettext_lazy as _
 from wagtail.admin.panels import FieldPanel, InlinePanel
 from wagtail.snippets.models import register_snippet
-from wagtail.snippets.views.snippets import CreateView, SnippetViewSet, SnippetViewSetGroup
+from wagtail.snippets.views.snippets import (
+    CreateView,
+    SnippetViewSet,
+    SnippetViewSetGroup,
+)
 from wagtailautocomplete.edit_handlers import AutocompletePanel
 
 from config.menu import get_menu_order
@@ -66,4 +70,6 @@ class EditorialBoardMemberGroupViewSet(SnippetViewSetGroup):
         RoleModelAdmin,
         EditorialBoardHTMLAdmin,
     )
+
+
 register_snippet(EditorialBoardMemberGroupViewSet)
