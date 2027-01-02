@@ -4,7 +4,6 @@ from itertools import product
 
 from django.core.exceptions import ValidationError
 from django.db.models import Q
-from django.utils.translation import gettext_lazy as _
 from packtools.sps.models.article_abstract import ArticleAbstract
 from packtools.sps.models.article_and_subarticles import ArticleAndSubArticles
 from packtools.sps.models.article_contribs import ArticleContribs, XMLContribs
@@ -36,16 +35,15 @@ from article.models import (
     ContribCollab,
     ContribPerson,
     Credit,
-    DataAvailabilityStatement,
     DocumentAbstract,
     DocumentTitle,
 )
-from core.models import Language, LicenseStatement, License
+from core.models import Language, License, LicenseStatement
 from core.utils.extracts_normalized_email import extracts_normalized_email
 from doi.models import DOI
 from institution.models import Sponsor
-from issue.models import Issue, TableOfContents, AMIssue
 from issue.articlemeta.loader import load_issue_sections
+from issue.models import AMIssue, Issue, TableOfContents
 from journal.models import Journal
 from researcher.utils import clean_orcid
 
@@ -183,9 +181,13 @@ def load_article(user, pp_xml):
                 pp_xml=pp_xml,
             )
         except Article.MultipleObjectsReturned:
-            article = Article.objects.filter(
-                pp_xml=pp_xml,
-            ).order_by("-updated").first()
+            article = (
+                Article.objects.filter(
+                    pp_xml=pp_xml,
+                )
+                .order_by("-updated")
+                .first()
+            )
         except Article.DoesNotExist:
             article = Article.create_or_update(
                 user=user,
@@ -894,9 +896,7 @@ def create_or_update_contrib_persons(
                         last_name=surname,
                         suffix=suffix,
                         orcid=orcid,
-                        email=extracts_normalized_email(
-                            raw_email=author.get("email")
-                        ),
+                        email=extracts_normalized_email(raw_email=author.get("email")),
                         affiliation=None,
                     )
                     create_credits(obj, author.get("contrib_role"))
@@ -1297,6 +1297,7 @@ def count_items_by_parent_lang(items, count_type, counter):
     for item in items:
         counter[(count_type, item.get("parent_lang") or None)] += 1
 
+
 def count_graphics_and_inline_graphics(xmltree, counter):
     """
     Conta graphics e inline-graphics por idioma do artigo,
@@ -1310,10 +1311,12 @@ def count_graphics_and_inline_graphics(xmltree, counter):
         elif tag == ArticleCountType.TYPE_GRAPHIC:
             node = item.get("node")
             if node is not None and any(
-                ancestor.tag in ("fig", "table-wrap") for ancestor in node.iterancestors()
+                ancestor.tag in ("fig", "table-wrap")
+                for ancestor in node.iterancestors()
             ):
                 continue
             counter[(ArticleCountType.TYPE_GRAPHIC, lang)] += 1
+
 
 def count_visual_and_formula_items(xmltree):
     """
