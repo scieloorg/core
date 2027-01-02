@@ -1,0 +1,14 @@
+{% extends "report/record_report_base.html" %}
+{% load i18n %}
+
+{% block column_headers %}
+    {% for slug, label in report.columns %}
+        {% if forloop.first %}<th>{{ label }}</th>{% else %}<th colspan="2">{{ label }}</th>{% endif %}
+    {% endfor %}
+{% endblock %}
+
+{% block column_subheaders %}
+    {% for column in report.columns %}
+        <th>n</th>{% if not forloop.first %}<th>{% translate "Difference" %}</th>{% endif %}
+    {% endfor %}
+{% endblock %}
