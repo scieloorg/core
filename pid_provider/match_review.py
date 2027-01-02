@@ -8,12 +8,14 @@ XML foi convertido do HTML do site clássico. Ex., em Psicologia USP (scl e psi)
 - v18n2-a01: tem título e nenhum autor em scl, e autor e nenhum título em psi.
 
 A nota é recalculada sem os dados que não servem para comparar, somente se os
-dois documentos estão no mesmo lugar do mesmo fascículo (ver is_same_place).
+dois documentos estão no mesmo lugar do mesmo fascículo (ver is_same_location_in_issue).
 """
 
 BODY_LABEL = "body_fragment"
 BODY_FINGERPRINT_LABEL = "body_fragment_fingerprint"
 
+# nota do dado igual nos dois documentos
+EXACT_MATCH_SCORE = 1.0
 # semelhança mínima dos títulos (ex.: 0.99, se difere na pontuação)
 MIN_TITLES_RATE = 0.9
 # semelhança mínima dos trechos iniciais do corpo para considerar que são do
@@ -47,7 +49,7 @@ def is_same_issue(registered, input_place):
     )
 
 
-def is_same_place(registered, input_data):
+def is_same_location_in_issue(registered, input_data):
     """
     Indica se os documentos são do mesmo fascículo e, nele, têm a mesma página
     inicial, o mesmo elocation-id ou a mesma ordem (final do pid v2)
@@ -71,13 +73,13 @@ def has_value(value):
     return any(value) if isinstance(value, list) else bool(value)
 
 
-def is_missing(item):
+def is_mismatch_due_to_missing_data(item):
     """
     Indica se o dado foi considerado diferente porque falta em um dos documentos
     """
     return (
         not item.get("ignored")
-        and item["score"] != 1
+        and item["score"] != EXACT_MATCH_SCORE
         and not (has_value(item["registered"]) and has_value(item["input_data"]))
     )
 
@@ -97,7 +99,10 @@ def has_same_titles_and_authors(response, registered_data):
     ):
         return False
     scores = get_scores(response)
-    return scores["article_titles"] >= MIN_TITLES_RATE and scores["z_surnames"] == 1
+    return (
+        scores["article_titles"] >= MIN_TITLES_RATE
+        and scores["z_surnames"] == EXACT_MATCH_SCORE
+    )
 
 
 def has_same_body_beginning(response, registered_data, input_data):
@@ -121,7 +126,11 @@ def get_labels_to_ignore(response, registered_data, input_data):
     if has_same_titles_and_authors(response, registered_data):
         return {BODY_LABEL, BODY_FINGERPRINT_LABEL}
     if has_same_body_beginning(response, registered_data, input_data):
-        missing = {item["label"] for item in response["items"] if is_missing(item)}
+        missing = {
+            item["label"]
+            for item in response["items"]
+            if is_mismatch_due_to_missing_data(item)
+        }
         return missing and missing | {BODY_FINGERPRINT_LABEL}
     return set()
 
@@ -131,7 +140,11 @@ def ignore_items(response, labels):
     Resultado de compare() recalculado sem os itens indicados
     """
     items = [
-        {**item, "score": 1.0, "ignored": True} if item["label"] in labels else item
+        (
+            {**item, "score": EXACT_MATCH_SCORE, "ignored": True}
+            if item["label"] in labels
+            else item
+        )
         for item in response["items"]
     ]
     scores = [item["score"] for item in items if not item.get("ignored")]
@@ -152,7 +165,7 @@ def review_match(response, registered, registered_data, input_data):
     documentos não estão no mesmo lugar do mesmo fascículo.
     """
     labels = get_labels_to_ignore(response, registered_data, input_data)
-    if not labels or not is_same_place(registered, input_data):
+    if not labels or not is_same_location_in_issue(registered, input_data):
         return response
     return ignore_items(response, labels)
 
