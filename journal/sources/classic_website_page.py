@@ -188,7 +188,11 @@ def fetch_page(session, address, schemes):
     Resultado de uma página: source_url, http_status, raw_html (None se falhou)
     e os protocolos para as próximas páginas do mesmo host.
     """
-    result = {"source_url": f"{schemes[0]}://{address}", "http_status": None, "raw_html": None}
+    result = {
+        "source_url": f"{schemes[0]}://{address}",
+        "http_status": None,
+        "raw_html": None,
+    }
     try:
         scheme, response = request(session, address, schemes)
         schemes = (scheme,)
@@ -197,7 +201,9 @@ def fetch_page(session, address, schemes):
         text = decode_html(response.content)
         result["raw_html"] = text if text.strip() else None
     except RequestException as error:
-        result["http_status"] = getattr(getattr(error, "response", None), "status_code", None)
+        result["http_status"] = getattr(
+            getattr(error, "response", None), "status_code", None
+        )
     return result, schemes
 
 
