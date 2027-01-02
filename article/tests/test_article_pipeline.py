@@ -2,17 +2,19 @@ import logging
 import unittest
 from unittest.mock import MagicMock, patch, call
 
-from celery.exceptions import SoftTimeLimitExceeded
+from celery.exceptions import Ignore, SoftTimeLimitExceeded
 from django.conf import settings
 from django.test import override_settings
 from kombu.exceptions import OperationalError
 
 from article.models import Article
+from pid_provider.tasks import task_provide_pid_for_xml_zip
 from tracker.execution import (
     BrokerUnavailableError,
     MaxContinuationsError,
     NotProgressingError,
 )
+from tracker.execution.resumable import MissingCheckpointError
 
 # Ajuste este caminho se as tasks estiverem em outro módulo.
 MODULE_PATH = "article.tasks"
@@ -87,6 +89,9 @@ class HarvestTestMixin:
             total_to_process=0,
             total_processed=0,
         )
+        # execução anterior, das continuações
+        self.parent = self.MockTracker.objects.filter.return_value.first.return_value
+        self.parent.continuations.exists.return_value = False
 
     def finish_kwargs(self):
         return self.tracker.finish.call_args.kwargs
@@ -113,8 +118,8 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
 
             task_harvest_articles(collection_acron_list=["scl"])
 
-        self.assertEqual(mock_pipeline.delay.call_count, 2)
-        first_call_kwargs = mock_pipeline.delay.call_args_list[0].kwargs
+        self.assertEqual(mock_pipeline.apply_async.call_count, 2)
+        first_call_kwargs = mock_pipeline.apply_async.call_args_list[0].kwargs["kwargs"]
         self.assertEqual(first_call_kwargs["xml_url"], "http://a")
         self.assertEqual(first_call_kwargs["user_id"], user.id)
         self.assertEqual(first_call_kwargs["username"], user.username)
@@ -130,7 +135,7 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
 
             task_harvest_articles()
 
-        self.assertEqual(mock_pipeline.delay.call_count, 1)
+        self.assertEqual(mock_pipeline.apply_async.call_count, 1)
 
     def test_builder_is_constructed_with_expected_kwargs_including_stop(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
@@ -237,11 +242,11 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
                 {"xml_url": "http://a", "collection_acron": "scl", "pid": "S1"},
                 {"xml_url": "http://b", "collection_acron": "scl", "pid": "S2"},
             ])
-            mock_pipeline.delay.side_effect = [RuntimeError("broker"), None]
+            mock_pipeline.apply_async.side_effect = [RuntimeError("broker"), None]
 
             task_harvest_articles(collection_acron_list=["scl"])
 
-        self.assertEqual(mock_pipeline.delay.call_count, 2)
+        self.assertEqual(mock_pipeline.apply_async.call_count, 2)
         error = self.finish_kwargs()["detail"]["4_errors"][0]
         self.assertEqual(error["item"], "scl S1")
         self.assertEqual(error["type"], "RuntimeError")
@@ -258,12 +263,15 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
             MockBuilder.return_value.from_harvest.return_value = iter([
                 {"xml_url": "http://a", "collection_acron": "scl", "pid": "S1"},
             ])
-            mock_pipeline.delay.side_effect = [OperationalError("down"), None]
+            mock_pipeline.apply_async.side_effect = [OperationalError("down"), None]
 
             task_harvest_articles(collection_acron_list=["scl"])
 
         self.assertEqual(
-            [c.kwargs["pid"] for c in mock_pipeline.delay.call_args_list], ["S1", "S1"]
+            [
+                c.kwargs["kwargs"]["pid"]
+                for c in mock_pipeline.apply_async.call_args_list
+            ], ["S1", "S1"]
         )
         mock_sleep.assert_called_once_with(5)
         self.assertEqual(self.tracker.total_processed, 1)
@@ -284,12 +292,12 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
              patch(f"{MODULE_PATH}.UnexpectedEvent") as MockEvent, \
              patch(f"{MODULE_PATH}.task_process_article_pipeline") as mock_pipeline:
             mock_get_user.return_value = make_user()
-            mock_pipeline.delay.side_effect = OperationalError("down")
+            mock_pipeline.apply_async.side_effect = OperationalError("down")
             with self.assertRaises(BrokerUnavailableError):
                 task_harvest_articles(collection_acron_list=["scl"])
 
         # não passa para o documento seguinte
-        self.assertEqual(mock_pipeline.delay.call_count, 1)
+        self.assertEqual(mock_pipeline.apply_async.call_count, 1)
         self.assertEqual(
             self.finish_kwargs()["progress"]["checkpoint"], {"harvest": checkpoint}
         )
@@ -309,13 +317,18 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
             task_harvest_articles(collection_acron_list=["scl"])
 
         self.assertEqual(
-            mock_apply.call_args.kwargs["kwargs"]["checkpoint"],
+            mock_apply.call_args.kwargs["kwargs"]["parent_execution_id"], "exec-1"
+        )
+        self.assertEqual(
+            self.finish_kwargs()["progress"]["checkpoint"],
             {"harvest": {"scl|": {"page": 2}}},
         )
         self.assertEqual(self.finish_kwargs()["progress"]["stopped_by"], "queue_full")
 
-    def test_pipeline_result_is_not_stored(self):
+    def test_only_the_result_that_is_read_is_stored(self):
         self.assertTrue(task_process_article_pipeline.ignore_result)
+        self.assertTrue(task_harvest_articles.ignore_result)
+        self.assertFalse(task_provide_pid_for_xml_zip.ignore_result)
 
     def _run(self, builder, **kwargs):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
@@ -342,8 +355,10 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
 
         self.assertIsNone(error)
         kwargs = mock_apply.call_args.kwargs["kwargs"]
+        # o checkpoint fica no TaskTracker; não vai na mensagem
+        self.assertNotIn("checkpoint", kwargs)
         self.assertEqual(
-            kwargs["checkpoint"],
+            self.finish_kwargs()["progress"]["checkpoint"],
             {"harvest": {"scl|": {"from_date": "2024-01-31T10:30:15.654000"}}},
         )
         self.assertEqual(kwargs["parent_execution_id"], "exec-1")
@@ -432,6 +447,39 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
             {"scl|": {"from_date": "2024-01-01"}},
         )
 
+    def test_continuation_reads_the_checkpoint_of_the_parent(self):
+        self.parent.checkpoint = {"harvest": {"scl|": {"page": 68}}}
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder:
+            mock_get_user.return_value = make_user()
+            MockBuilder.return_value.from_harvest.return_value = iter([])
+            task_harvest_articles(
+                collection_acron_list=["scl"], parent_execution_id="exec-0"
+            )
+        self.assertEqual(
+            MockBuilder.call_args.kwargs["checkpoint"], {"scl|": {"page": 68}}
+        )
+
+    def test_continuation_without_checkpoint_does_not_start_over(self):
+        self.parent.checkpoint = None
+        with patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder:
+            with self.assertRaises(MissingCheckpointError):
+                task_harvest_articles(
+                    collection_acron_list=["scl"], parent_execution_id="exec-0"
+                )
+        MockBuilder.assert_not_called()
+        self.assertIsInstance(self.finish_kwargs()["exception"], MissingCheckpointError)
+
+    def test_second_continuation_of_the_same_execution_is_discarded(self):
+        self.parent.continuations.exists.return_value = True
+        with patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder:
+            with self.assertRaises(Ignore):
+                task_harvest_articles(
+                    collection_acron_list=["scl"], parent_execution_id="exec-0"
+                )
+        MockBuilder.assert_not_called()
+        self.MockTracker.create.assert_not_called()
+
     def test_task_has_its_own_time_limits(self):
         self.assertEqual(
             task_harvest_articles.soft_time_limit,
@@ -459,7 +507,7 @@ class TestTaskHarvestArticlesTimeout(HarvestTestMixin, unittest.TestCase):
 
             task_harvest_articles(collection_acron_list=["scl"], timeout=7)
 
-        self.assertEqual(mock_pipeline.delay.call_args.kwargs["timeout"], 7)
+        self.assertEqual(mock_pipeline.apply_async.call_args.kwargs["kwargs"]["timeout"], 7)
 
 
 # =======================================================================
@@ -478,7 +526,7 @@ class TestTaskDispatchArticles(unittest.TestCase):
 
             task_dispatch_articles(timeout=7)
 
-        self.assertEqual(mock_pipeline.delay.call_args.kwargs["timeout"], 7)
+        self.assertEqual(mock_pipeline.apply_async.call_args.kwargs["kwargs"]["timeout"], 7)
 
     def test_dispatches_across_all_three_sources(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
@@ -493,8 +541,10 @@ class TestTaskDispatchArticles(unittest.TestCase):
 
             task_dispatch_articles()
 
-        self.assertEqual(mock_pipeline.delay.call_count, 3)
-        dispatched_kwargs = [c.kwargs for c in mock_pipeline.delay.call_args_list]
+        self.assertEqual(mock_pipeline.apply_async.call_count, 3)
+        dispatched_kwargs = [
+            c.kwargs["kwargs"] for c in mock_pipeline.apply_async.call_args_list
+        ]
         self.assertEqual(dispatched_kwargs[0]["article_source_id"], 1)
         self.assertEqual(dispatched_kwargs[1]["pp_xml_id"], 2)
         self.assertEqual(dispatched_kwargs[2]["pp_xml_id"], 3)
@@ -514,7 +564,7 @@ class TestTaskDispatchArticles(unittest.TestCase):
 
             task_dispatch_articles()
 
-        self.assertEqual(mock_pipeline.delay.call_count, 1)
+        self.assertEqual(mock_pipeline.apply_async.call_count, 1)
 
     def test_sources_are_passed_their_specific_status_filters(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
