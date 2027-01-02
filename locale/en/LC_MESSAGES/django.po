@@ -5492,3 +5492,30 @@ msgstr "Clear"
 #, python-format
 msgid "Issue saved, but it could not be associated with its collections: %s"
 msgstr ""
+
+msgid "Resume"
+msgstr "Resume"
+
+msgid "Cancel"
+msgstr "Cancel"
+
+msgid "Resume execution"
+msgstr "Resume execution"
+
+msgid "Do you want to continue this execution from where it stopped? What has already been done won't be repeated."
+msgstr "Do you want to continue this execution from where it stopped? What has already been done won't be repeated."
+
+msgid "If a continuation is already waiting in the queue, only one of them will run."
+msgstr "If a continuation is already waiting in the queue, only one of them will run."
+
+msgid "This execution can't be resumed: it has finished, is still running or has already been resumed."
+msgstr "This execution can't be resumed: it has finished, is still running or has already been resumed."
+
+msgid "We couldn't resume this execution because the task queue is unavailable. Nothing was lost: please try again in a few minutes."
+msgstr "We couldn't resume this execution because the task queue is unavailable. Nothing was lost: please try again in a few minutes."
+
+msgid "All set! The execution will continue from where it stopped. You can follow it in this list."
+msgstr "All set! The execution will continue from where it stopped. You can follow it in this list."
+
+msgid "Resume interrupted executions from where they stopped"
+msgstr "Resume interrupted executions from where they stopped"
