@@ -543,7 +543,7 @@ class TestTaskHarvestArticlesTimeout(HarvestTestMixin, unittest.TestCase):
 # =======================================================================
 # task_dispatch_articles
 # =======================================================================
-class TestTaskDispatchArticles(unittest.TestCase):
+class TestTaskDispatchArticles(HarvestTestMixin, unittest.TestCase):
     def test_timeout_is_passed_to_pipeline(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, patch(
             f"{MODULE_PATH}.ArticleIteratorBuilder"
@@ -552,9 +552,7 @@ class TestTaskDispatchArticles(unittest.TestCase):
         ) as mock_pipeline:
             mock_get_user.return_value = make_user()
             builder = MockBuilder.return_value
-            builder.from_article_source.return_value = iter([{"article_source_id": 1}])
-            builder.from_pid_provider.return_value = iter([])
-            builder.from_article.return_value = iter([])
+            builder.from_pending.return_value = iter([{"article_source_id": 1}])
 
             task_dispatch_articles(timeout=7)
 
@@ -571,9 +569,9 @@ class TestTaskDispatchArticles(unittest.TestCase):
             user = make_user()
             mock_get_user.return_value = user
             builder = MockBuilder.return_value
-            builder.from_article_source.return_value = iter([{"article_source_id": 1}])
-            builder.from_pid_provider.return_value = iter([{"pp_xml_id": 2}])
-            builder.from_article.return_value = iter([{"pp_xml_id": 3}])
+            builder.from_pending.return_value = iter(
+                [{"article_source_id": 1}, {"pp_xml_id": 2}, {"pp_xml_id": 3}]
+            )
 
             task_dispatch_articles()
 
@@ -588,31 +586,13 @@ class TestTaskDispatchArticles(unittest.TestCase):
             self.assertEqual(kwargs["user_id"], user.id)
             self.assertEqual(kwargs["username"], user.username)
 
-    def test_none_items_are_skipped(self):
-        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, patch(
-            f"{MODULE_PATH}.ArticleIteratorBuilder"
-        ) as MockBuilder, patch(
-            f"{MODULE_PATH}.task_process_article_pipeline"
-        ) as mock_pipeline:
-            mock_get_user.return_value = make_user()
-            builder = MockBuilder.return_value
-            builder.from_article_source.return_value = iter([None])
-            builder.from_pid_provider.return_value = iter([None, {"pp_xml_id": 2}])
-            builder.from_article.return_value = iter([None])
-
-            task_dispatch_articles()
-
-        self.assertEqual(mock_pipeline.apply_async.call_count, 1)
-
     def test_sources_are_passed_their_specific_status_filters(self):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, patch(
             f"{MODULE_PATH}.ArticleIteratorBuilder"
         ) as MockBuilder, patch(f"{MODULE_PATH}.task_process_article_pipeline"):
             mock_get_user.return_value = make_user()
             builder = MockBuilder.return_value
-            builder.from_article_source.return_value = iter([])
-            builder.from_pid_provider.return_value = iter([])
-            builder.from_article.return_value = iter([])
+            builder.from_pending.return_value = iter([])
 
             task_dispatch_articles(
                 proc_status_list=["todo"],
@@ -621,13 +601,39 @@ class TestTaskDispatchArticles(unittest.TestCase):
                 article_source_status_list=["error"],
             )
 
-        builder.from_article_source.assert_called_once_with(
-            article_source_status_list=["error"]
+        builder.from_pending.assert_called_once_with(
+            article_source_status_list=["error"],
+            proc_status_list=["todo"],
+            data_status_list=["pending"],
+            failed_attribute_list=["keywords"],
         )
-        builder.from_pid_provider.assert_called_once_with(proc_status_list=["todo"])
-        builder.from_article.assert_called_once_with(
-            data_status_list=["pending"], failed_attribute_list=["keywords"]
+
+    @override_settings(RESUMABLE_TASK_PROGRESS_INTERVAL=2)
+    def test_full_queue_stops_and_the_continuation_goes_on_from_the_last_id(self):
+        pending = [{"article_source_id": i} for i in (9, 8, 7, 6)]
+        with patch(f"{MODULE_PATH}._get_user", return_value=make_user()), patch(
+            "article.controller.ArticleIteratorBuilder.from_article_source",
+            return_value=iter(pending),
+        ), patch(
+            f"{MODULE_PATH}.task_process_article_pipeline"
+        ) as mock_pipeline, patch(
+            f"{MODULE_PATH}.queue_is_full", return_value=True
+        ) as mock_full, patch.object(
+            task_dispatch_articles, "apply_async"
+        ) as mock_apply:
+            task_dispatch_articles(force_update=True)
+
+        self.assertEqual(mock_pipeline.apply_async.call_count, 2)
+        # a fila é consultada a cada 2 itens, não a cada item
+        mock_full.assert_called_once()
+        self.assertEqual(
+            self.finish_kwargs()["progress"]["checkpoint"],
+            {"dispatch": {"stage": "article_source", "before_id": 8}},
         )
+        kwargs = mock_apply.call_args.kwargs["kwargs"]
+        self.assertEqual(kwargs["parent_execution_id"], "exec-1")
+        self.assertTrue(kwargs["force_update"])
+        self.assertNotIn("checkpoint", kwargs)
 
     def test_builder_constructed_without_harvest_only_kwargs(self):
         """
@@ -639,9 +645,7 @@ class TestTaskDispatchArticles(unittest.TestCase):
         ) as MockBuilder, patch(f"{MODULE_PATH}.task_process_article_pipeline"):
             mock_get_user.return_value = make_user()
             builder = MockBuilder.return_value
-            builder.from_article_source.return_value = iter([])
-            builder.from_pid_provider.return_value = iter([])
-            builder.from_article.return_value = iter([])
+            builder.from_pending.return_value = iter([])
 
             task_dispatch_articles(collection_acron_list=["scl"])
 
@@ -667,9 +671,7 @@ class TestTaskDispatchArticles(unittest.TestCase):
             f"{MODULE_PATH}.ArticleIteratorBuilder"
         ) as MockBuilder, patch(f"{MODULE_PATH}.UnexpectedEvent") as MockEvent:
             mock_get_user.return_value = make_user()
-            MockBuilder.return_value.from_article_source.side_effect = RuntimeError(
-                "boom"
-            )
+            MockBuilder.return_value.from_pending.side_effect = RuntimeError("boom")
 
             with self.assertRaises(RuntimeError):
                 task_dispatch_articles(collection_acron_list=["scl"])
