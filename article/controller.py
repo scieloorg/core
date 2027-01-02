@@ -3,6 +3,7 @@ import json
 import logging
 import sys
 import traceback
+from functools import partial
 
 from django.db.models import F, Q
 from packtools.sps.formats.am import am
@@ -459,11 +460,13 @@ class ArticleIteratorBuilder:
     # ------------------------------------------------------------------
     # from_pid_provider
     # ------------------------------------------------------------------
-    def from_pid_provider(self, proc_status_list=None):
+    def from_pid_provider(self, proc_status_list=None, before_id=None):
         filters = {
             "proc_status__in": proc_status_list
             or [pid_provider_choices.PPXML_STATUS_TODO],
         }
+        if before_id:
+            filters["id__lt"] = before_id
         if self.from_date:
             filters["updated__gte"] = self.from_date
         if self.until_date:
@@ -501,7 +504,7 @@ class ArticleIteratorBuilder:
             q = Q(issn_print__in=issn_list) | Q(issn_electronic__in=issn_list)
         qs = (
             PidProviderXML.objects.filter(q, **filters)
-            .order_by("-updated")
+            .order_by("-id")
             .values(pp_xml_id=F("id"))
             .distinct()
         )
@@ -511,7 +514,9 @@ class ArticleIteratorBuilder:
     # ------------------------------------------------------------------
     # from_article
     # ------------------------------------------------------------------
-    def from_article(self, data_status_list=None, failed_attribute_list=None):
+    def from_article(
+        self, data_status_list=None, failed_attribute_list=None, before_id=None
+    ):
         """
         Itera Article pendentes ou com erro.
 
@@ -538,6 +543,9 @@ class ArticleIteratorBuilder:
         if self.until_date:
             filters["updated__lte"] = self.until_date
 
+        if before_id:
+            filters["pp_xml_id__lt"] = before_id
+
         filters["valid"] = False
         base_qs = Article.objects.filter(**filters)
         if failed_attribute_list:
@@ -548,12 +556,17 @@ class ArticleIteratorBuilder:
         base_qs = base_qs.distinct()
 
         # Artigos que já têm pp_xml: values() já entrega o dict pronto.
-        yield from base_qs.filter(pp_xml__isnull=False).values("pp_xml_id").iterator()
+        yield from (
+            base_qs.filter(pp_xml__isnull=False)
+            .values("pp_xml_id")
+            .order_by("-pp_xml_id")
+            .iterator()
+        )
 
     # ------------------------------------------------------------------
     # from_article_source
     # ------------------------------------------------------------------
-    def from_article_source(self, article_source_status_list=None):
+    def from_article_source(self, article_source_status_list=None, before_id=None):
         """
         Itera ArticleSources pendentes ou com erro.
 
@@ -564,6 +577,8 @@ class ArticleIteratorBuilder:
         montar o kwarg de despacho).
         """
         params = {}
+        if before_id:
+            params["id__lt"] = before_id
         if article_source_status_list:
             params["status__in"] = article_source_status_list
         if self.from_date:
@@ -581,10 +596,59 @@ class ArticleIteratorBuilder:
                 | Q(pid_provider_xml__isnull=True)
                 | Q(file__isnull=True)
             )
-        yield from ArticleSource.objects.filter(
-            qs,
-            **params,
-        ).values(article_source_id=F("id")).iterator()
+        yield from (
+            ArticleSource.objects.filter(qs, **params)
+            .values(article_source_id=F("id"))
+            .order_by("-article_source_id")
+            .iterator()
+        )
+
+    # ------------------------------------------------------------------
+    # from_pending
+    # ------------------------------------------------------------------
+    def from_pending(
+        self,
+        article_source_status_list=None,
+        proc_status_list=None,
+        data_status_list=None,
+        failed_attribute_list=None,
+    ):
+        """
+        Itera, em sequência, os pendentes de ArticleSource, PidProviderXML e
+        Article. Para entre dois itens se ``should_stop()`` for True.
+
+        O que falta é dado pelos status gravados no banco. A posição (a etapa e
+        o último id entregue, em ordem decrescente) fica em ``checkpoint`` e
+        evita entregar de novo, na continuação, os itens que falharam ou que
+        ainda estão na fila, pois eles continuam pendentes.
+        """
+        stages = {
+            "article_source": partial(
+                self.from_article_source,
+                article_source_status_list=article_source_status_list,
+            ),
+            "pid_provider": partial(
+                self.from_pid_provider, proc_status_list=proc_status_list
+            ),
+            "article": partial(
+                self.from_article,
+                data_status_list=data_status_list,
+                failed_attribute_list=failed_attribute_list,
+            ),
+        }
+        names = list(stages)
+        first = self.checkpoint.get("stage") or names[0]
+        before_id = self.checkpoint.get("before_id")
+        for name in names[names.index(first) :]:
+            self.checkpoint = {"stage": name, "before_id": before_id}
+            for item in stages[name](before_id=before_id):
+                yield item
+                # o item já foi despachado; há um só id em cada item
+                self.checkpoint["before_id"] = next(iter(item.values()))
+                if self.should_stop and self.should_stop():
+                    self.stopped = True
+                    return
+            before_id = None
 
     # ------------------------------------------------------------------
     # from_harvest
