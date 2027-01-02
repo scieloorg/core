@@ -1,3 +1,5 @@
+from functools import partial
+
 from django.urls import path
 from django.utils.translation import gettext_lazy as _
 from wagtail import hooks
@@ -5,9 +7,11 @@ from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSet
 
 from config.menu import get_menu_order
+from report.record_views import RECORD_REPORT_VIEWS, RecordReportMenuItem
 from report.views import visual_element_totals_csv_view, visual_element_totals_view
 
 from .models import ReportCSV
+
 
 @register_snippet
 class ReportCSVAdmin(SnippetViewSet):
@@ -22,13 +26,13 @@ class ReportCSVAdmin(SnippetViewSet):
         "publication_year",
         "created",
         "updated",
-        "link_download"
+        "link_download",
     )
     list_filter = (
         "publication_year",
         "title",
     )
-    
+
     search_fields = (
         "title",
         "journal__title",
@@ -40,7 +44,7 @@ class ReportCSVAdmin(SnippetViewSet):
             return f"<a target='_blank' href={obj.file.url}>Download</a>"
         return None
 
-    link_download.short_descriptions = 'Download'
+    link_download.short_descriptions = "Download"
     link_download.allow_tags = True
 
 
@@ -58,3 +62,18 @@ def register_visual_element_totals_urls():
             name="visual_element_totals_csv",
         ),
     ]
+
+
+@hooks.register("register_admin_urls")
+def register_record_report_urls():
+    return [
+        path(f"report/{view.slug}/", view.as_view(), name=view.url_name)
+        for view in RECORD_REPORT_VIEWS
+    ]
+
+
+for position, view in enumerate(RECORD_REPORT_VIEWS):
+    hooks.register(
+        "register_reports_menu_item",
+        partial(RecordReportMenuItem, view, order=1200 + position),
+    )
