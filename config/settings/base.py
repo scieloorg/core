@@ -538,18 +538,22 @@ CELERY_TASK_SOFT_TIME_LIMIT = env.int('CELERY_TASK_SOFT_TIME_LIMIT', default=360
 # - RESUMABLE_TASK_PROGRESS_INTERVAL: a cada quantos passos o checkpoint é
 #   gravado (também a cada 60 s), para não perder o progresso se o worker
 #   morrer
-RESUMABLE_TASK_TIME_BUDGET = env.int('RESUMABLE_TASK_TIME_BUDGET', default=3000)
-RESUMABLE_TASK_SOFT_TIME_LIMIT = env.int('RESUMABLE_TASK_SOFT_TIME_LIMIT', default=3600)
-RESUMABLE_TASK_TIME_LIMIT = env.int('RESUMABLE_TASK_TIME_LIMIT', default=4200)
-RESUMABLE_TASK_MAX_CONTINUATIONS = env.int('RESUMABLE_TASK_MAX_CONTINUATIONS', default=1000)
-RESUMABLE_TASK_PROGRESS_INTERVAL = env.int('RESUMABLE_TASK_PROGRESS_INTERVAL', default=100)
+RESUMABLE_TASK_TIME_BUDGET = env.int("RESUMABLE_TASK_TIME_BUDGET", default=3000)
+RESUMABLE_TASK_SOFT_TIME_LIMIT = env.int("RESUMABLE_TASK_SOFT_TIME_LIMIT", default=3600)
+RESUMABLE_TASK_TIME_LIMIT = env.int("RESUMABLE_TASK_TIME_LIMIT", default=4200)
+RESUMABLE_TASK_MAX_CONTINUATIONS = env.int(
+    "RESUMABLE_TASK_MAX_CONTINUATIONS", default=1000
+)
+RESUMABLE_TASK_PROGRESS_INTERVAL = env.int(
+    "RESUMABLE_TASK_PROGRESS_INTERVAL", default=100
+)
 # Retomada automática (tracker.tasks.task_resume_executions)
 # - RESUMABLE_TASK_LOST_AFTER: tempo (segundos) sem que a continuação agendada
 #   comece para considerá-la perdida (ex.: o Redis perdeu a fila)
 # - RESUMABLE_TASK_AUTO_RESUME_DAYS: execuções paradas há mais dias que isso só
 #   são retomadas manualmente
-RESUMABLE_TASK_LOST_AFTER = env.int('RESUMABLE_TASK_LOST_AFTER', default=21600)
-RESUMABLE_TASK_AUTO_RESUME_DAYS = env.int('RESUMABLE_TASK_AUTO_RESUME_DAYS', default=2)
+RESUMABLE_TASK_LOST_AFTER = env.int("RESUMABLE_TASK_LOST_AFTER", default=21600)
+RESUMABLE_TASK_AUTO_RESUME_DAYS = env.int("RESUMABLE_TASK_AUTO_RESUME_DAYS", default=2)
 
 # Envio de tasks em lote (tracker.execution.dispatch)
 # - BROKER_MAX_WAIT: tempo máximo (segundos) à espera do broker (Redis) voltar,
@@ -559,9 +563,9 @@ RESUMABLE_TASK_AUTO_RESUME_DAYS = env.int('RESUMABLE_TASK_AUTO_RESUME_DAYS', def
 # - MAX_QUEUE_LENGTH: com esse número de mensagens na fila, a coleta para e
 #   agenda a continuação, para não esgotar a memória do broker (cada artigo
 #   ocupa cerca de 1,5 KB); 0 desliga o limite
-BROKER_MAX_WAIT = env.int('BROKER_MAX_WAIT', default=300)
-BROKER_RETRY_INTERVAL = env.int('BROKER_RETRY_INTERVAL', default=5)
-MAX_QUEUE_LENGTH = env.int('MAX_QUEUE_LENGTH', default=2000)
+BROKER_MAX_WAIT = env.int("BROKER_MAX_WAIT", default=300)
+BROKER_RETRY_INTERVAL = env.int("BROKER_RETRY_INTERVAL", default=5)
+MAX_QUEUE_LENGTH = env.int("MAX_QUEUE_LENGTH", default=2000)
 
 # Recicla worker após N tarefas para liberar memória e conexões de banco de dados.
 # Cada worker filho é substituído após processar este número de tarefas.
