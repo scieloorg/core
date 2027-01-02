@@ -4,6 +4,11 @@ import sys
 from datetime import datetime
 
 from config import celery_app
+from tracker.execution.recovery import (
+    NotResumableError,
+    executions_to_resume,
+    resume_execution,
+)
 from .models import UnexpectedEvent, Hello
 
 
@@ -41,3 +46,26 @@ def hello(self, user_id=None):
             exception=e,
             exc_traceback=exc_traceback,
         )
+
+
+@celery_app.task(bind=True)
+def task_resume_executions(self, username=None, user_id=None):
+    """
+    Retoma, de onde pararam, as execuções que ficaram sem continuação (ver
+    ``tracker.execution.recovery``). Para agendar periodicamente. Cada
+    retomada aparece no Event Tracker, ligada à execução anterior.
+    """
+    for execution in executions_to_resume():
+        try:
+            task_id = resume_execution(execution)
+            logging.info(f"Execution {execution.pk} resumed by task {task_id}")
+        except NotResumableError as e:
+            logging.info(e)
+        except Exception as e:
+            exc_type, exc_value, exc_traceback = sys.exc_info()
+            UnexpectedEvent.create(
+                action="tracker.tasks.task_resume_executions",
+                item=str(execution.pk),
+                exception=e,
+                exc_traceback=exc_traceback,
+            )
