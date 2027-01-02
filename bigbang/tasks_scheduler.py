@@ -119,8 +119,31 @@ def schedule_tasks(username):
     # Tarefas de pid_provider
     schedule_fix_pid_provider_xmls_status(username, enabled)
 
+    # Retoma as execuções interrompidas; não faz nada se não houver nenhuma
+    schedule_task_resume_executions(username, enabled=True)
+
     # Tarefas de bigbang
     schedule_bigbang_start(username, enabled)
+
+
+# ==============================================================================
+# RETOMADA DE EXECUÇÕES
+# ==============================================================================
+
+def schedule_task_resume_executions(username, enabled=False):
+    """
+    Agenda a retomada automática, de onde pararam, das execuções interrompidas
+    """
+    schedule_task(
+        task="tracker.tasks.task_resume_executions",
+        name="tracker.tasks.task_resume_executions",
+        kwargs=dict(username=username, user_id=None),
+        description=_("Resume interrupted executions from where they stopped"),
+        priority=TASK_PRIORITY,
+        enabled=enabled,
+        run_once=False,
+        minute="*/15",
+    )
 
 
 # ==============================================================================
