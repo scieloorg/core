@@ -496,6 +496,13 @@ if USE_TZ:
 CELERY_BROKER_URL = env("CELERY_BROKER_URL")
 # http://docs.celeryproject.org/en/latest/userguide/configuration.html#std:setting-result_backend
 CELERY_RESULT_BACKEND = CELERY_BROKER_URL
+# Os resultados não são guardados no Redis, para poupar memória e gravações: o
+# acompanhamento das tasks fica no Postgres (TaskTracker e UnexpectedEvent). A
+# task cujo resultado é lido declara ignore_result=False
+# (ex.: task_provide_pid_for_xml_zip).
+CELERY_TASK_IGNORE_RESULT = True
+# Tempo (segundos) que os poucos resultados guardados ficam no Redis
+CELERY_RESULT_EXPIRES = env.int("CELERY_RESULT_EXPIRES", default=3600)
 # Redis broker/backend connection pools are per process. Keep them bounded so
 # web, worker, beat and monitoring replicas cannot accumulate thousands of idle
 # sockets after traffic or pod churn.
@@ -526,15 +533,23 @@ CELERY_TASK_SOFT_TIME_LIMIT = env.int('CELERY_TASK_SOFT_TIME_LIMIT', default=360
 # - RESUMABLE_TASK_SOFT_TIME_LIMIT / RESUMABLE_TASK_TIME_LIMIT: limites
 #   próprios dessas tasks (soft < hard), no lugar dos globais acima; o
 #   SoftTimeLimitExceeded também gera continuação
-# - RESUMABLE_TASK_MAX_CONTINUATIONS: máximo de continuações encadeadas
+# - RESUMABLE_TASK_MAX_CONTINUATIONS: máximo de continuações encadeadas (uma
+#   coleta completa tem centenas, por causa de MAX_QUEUE_LENGTH)
 # - RESUMABLE_TASK_PROGRESS_INTERVAL: a cada quantos passos o checkpoint é
 #   gravado (também a cada 60 s), para não perder o progresso se o worker
 #   morrer
 RESUMABLE_TASK_TIME_BUDGET = env.int('RESUMABLE_TASK_TIME_BUDGET', default=3000)
 RESUMABLE_TASK_SOFT_TIME_LIMIT = env.int('RESUMABLE_TASK_SOFT_TIME_LIMIT', default=3600)
 RESUMABLE_TASK_TIME_LIMIT = env.int('RESUMABLE_TASK_TIME_LIMIT', default=4200)
-RESUMABLE_TASK_MAX_CONTINUATIONS = env.int('RESUMABLE_TASK_MAX_CONTINUATIONS', default=100)
+RESUMABLE_TASK_MAX_CONTINUATIONS = env.int('RESUMABLE_TASK_MAX_CONTINUATIONS', default=1000)
 RESUMABLE_TASK_PROGRESS_INTERVAL = env.int('RESUMABLE_TASK_PROGRESS_INTERVAL', default=100)
+# Retomada automática (tracker.tasks.task_resume_executions)
+# - RESUMABLE_TASK_LOST_AFTER: tempo (segundos) sem que a continuação agendada
+#   comece para considerá-la perdida (ex.: o Redis perdeu a fila)
+# - RESUMABLE_TASK_AUTO_RESUME_DAYS: execuções paradas há mais dias que isso só
+#   são retomadas manualmente
+RESUMABLE_TASK_LOST_AFTER = env.int('RESUMABLE_TASK_LOST_AFTER', default=21600)
+RESUMABLE_TASK_AUTO_RESUME_DAYS = env.int('RESUMABLE_TASK_AUTO_RESUME_DAYS', default=2)
 
 # Envio de tasks em lote (tracker.execution.dispatch)
 # - BROKER_MAX_WAIT: tempo máximo (segundos) à espera do broker (Redis) voltar,
@@ -543,10 +558,10 @@ RESUMABLE_TASK_PROGRESS_INTERVAL = env.int('RESUMABLE_TASK_PROGRESS_INTERVAL', d
 # - BROKER_RETRY_INTERVAL: intervalo (segundos) entre as tentativas
 # - MAX_QUEUE_LENGTH: com esse número de mensagens na fila, a coleta para e
 #   agenda a continuação, para não esgotar a memória do broker (cada artigo
-#   ocupa cerca de 3 KB); 0 desliga o limite
+#   ocupa cerca de 1,5 KB); 0 desliga o limite
 BROKER_MAX_WAIT = env.int('BROKER_MAX_WAIT', default=300)
 BROKER_RETRY_INTERVAL = env.int('BROKER_RETRY_INTERVAL', default=5)
-MAX_QUEUE_LENGTH = env.int('MAX_QUEUE_LENGTH', default=10000)
+MAX_QUEUE_LENGTH = env.int('MAX_QUEUE_LENGTH', default=2000)
 
 # Recicla worker após N tarefas para liberar memória e conexões de banco de dados.
 # Cada worker filho é substituído após processar este número de tarefas.
