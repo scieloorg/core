@@ -89,6 +89,9 @@ class FakeArticleBaseQuerySet:
     def values(self, *args, **kwargs):
         return self
 
+    def order_by(self, *args, **kwargs):
+        return self
+
     def iterator(self):
         return iter(self._items)
 
