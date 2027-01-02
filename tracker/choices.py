@@ -28,3 +28,19 @@ PROGRESS_STATUS = (
     (PROGRESS_STATUS_PENDING, _("Pending")),
     (PROGRESS_STATUS_IGNORED, _("ignored")),
 )
+
+
+
+# execução de uma task (TaskTracker)
+TASK_TRACK_STATUS_STARTED = "started"
+TASK_TRACK_STATUS_INTERRUPTED = "interrupted"
+TASK_TRACK_STATUS_FINISHED = "finished"
+# parou de forma controlada (orçamento de tempo) e segue em outra execução
+TASK_TRACK_STATUS_CONTINUED = "continued"
+
+TASK_TRACK_STATUS = (
+    (TASK_TRACK_STATUS_STARTED, _("started")),
+    (TASK_TRACK_STATUS_INTERRUPTED, _("interrupted")),
+    (TASK_TRACK_STATUS_FINISHED, _("finished")),
+    (TASK_TRACK_STATUS_CONTINUED, _("continued in another execution")),
+)

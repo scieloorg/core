@@ -614,7 +614,7 @@ class CollectionPidV2(CommonControlField):
             return obj
         except IntegrityError:
             return cls.get(pid_provider_xml, collection)
-    
+
     @classmethod
     @profile_classmethod
     def create_or_update(
@@ -783,7 +783,7 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
     z_collab = models.CharField(_("collab"), max_length=64, null=True, blank=True)
     z_links = models.CharField(_("links"), max_length=64, null=True, blank=True)
 
-    # NOTA: a partir de então body_fragment_fingerprint (hash 300 chars), não mais 
+    # NOTA: a partir de então body_fragment_fingerprint (hash 300 chars), não mais
     # z_partial_body (hash do primeiro parágrafo que apresentou muita ambiguidade).
     # Registros antigos mantêm o valor legado;
     # a query de match (article_data_query) compara com ambos os
@@ -1405,7 +1405,7 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
                 if not auto_solve_pid_conflict:
                     # rejeita o uso deste pid
                     raise
-                # ignora 
+                # ignora
         # XML PID não fornecido, ou igual ao registrado
         # ou em conflito sem exceção
         # retorna o PID registrado ou gera um novo.
@@ -1433,7 +1433,7 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
             registered = cls()
             registered.creator = user
             registered_changed = None
- 
+
         registered.proc_status = choices.PPXML_STATUS_TODO
         registered._add_dates(xml_adapter, origin_date, available_since)
         registered._add_data(xml_adapter, registered_in_core, readable_data)
@@ -2019,7 +2019,7 @@ class PidProviderXML(BasePidProviderXML, CommonControlField, ClusterableModel):
                 "traceback": traceback.format_exc()
             })
             return response
-    
+
     @classmethod
     def get_by_pid_v3(cls, pid_v3, partial_pid_v2=None, pid_v2=None):
         params = {}
@@ -2274,7 +2274,7 @@ class FixPidV2(CommonControlField):
 
     @staticmethod
     @profile_staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return FixPidV2.objects.filter(pid_provider_xml__v3__icontains=search_term)
 
     @profile_method
@@ -2437,7 +2437,7 @@ class PidProviderXMLRegistration(CommonControlField):
     pkg_name = models.CharField(
         _("Package name"), max_length=100, null=True, blank=True
     )
-    event_status = models.CharField( 
+    event_status = models.CharField(
         _("Event status"),
         max_length=15,
         null=True,

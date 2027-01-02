@@ -1,24 +1,31 @@
 import pytest
 from django.urls import resolve, reverse
+from django.utils.translation import override
 
 from core.users.models import User
 
 pytestmark = pytest.mark.django_db
 
 
-def test_detail(user: User):
-    assert (
-        reverse("users:detail", kwargs={"username": user.username})
-        == f"/users/{user.username}/"
-    )
-    assert resolve(f"/users/{user.username}/").view_name == "users:detail"
+@pytest.fixture(params=["pt-br", "es", "en"])
+def language(request):
+    with override(request.param):
+        yield request.param
 
 
-def test_update():
-    assert reverse("users:update") == "/users/~update/"
-    assert resolve("/users/~update/").view_name == "users:update"
+def test_detail(user: User, language):
+    path = f"/{language}/users/{user.username}/"
+    assert reverse("users:detail", kwargs={"username": user.username}) == path
+    assert resolve(path).view_name == "users:detail"
 
 
-def test_redirect():
-    assert reverse("users:redirect") == "/users/~redirect/"
-    assert resolve("/users/~redirect/").view_name == "users:redirect"
+def test_update(language):
+    path = f"/{language}/users/~update/"
+    assert reverse("users:update") == path
+    assert resolve(path).view_name == "users:update"
+
+
+def test_redirect(language):
+    path = f"/{language}/users/~redirect/"
+    assert reverse("users:redirect") == path
+    assert resolve(path).view_name == "users:redirect"

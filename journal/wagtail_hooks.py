@@ -6,7 +6,6 @@ from django.urls import path, reverse
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from wagtail import hooks
-from wagtail.admin.filters import WagtailFilterSet
 from wagtail.admin.panels import FieldPanel
 from wagtail.admin import widgets as wagtailadmin_widgets
 from wagtail.admin.ui.tables import Column
@@ -21,7 +20,10 @@ from wagtail.snippets.views.snippets import (
 )
 from wagtailautocomplete.edit_handlers import AutocompletePanel
 
-from collection.models import Collection
+from collection.filters import (
+    CollectionFilterViewSetMixin,
+    CollectionRelatedFilterSet,
+)
 from config.menu import get_menu_order
 from core.viewsets import (
     ClassicWebsitePageHTMLViewSet,
@@ -101,7 +103,9 @@ class OfficialJournalSnippetViewSet(CommonControlFieldViewSet):
     )
 
 
-class JournalExporterSnippetViewSet(CommonControlFieldViewSet):
+class JournalExporterSnippetViewSet(
+    CollectionFilterViewSetMixin, CommonControlFieldViewSet
+):
     model = models.JournalExporter
     inspect_view_enabled = True
     menu_label = _("Journal Exporter")
@@ -129,14 +133,7 @@ class JournalExporterSnippetViewSet(CommonControlFieldViewSet):
     )
 
 
-class JournalFilterSet(WagtailFilterSet):
-    # SciELOJournal.journal has no related_name, so django-filter labels this
-    # reverse lookup "[invalid name]". Set the label explicitly.
-    scielojournal__collection = django_filters.ModelChoiceFilter(
-        queryset=Collection.objects.all(),
-        label=_("Collection"),
-    )
-
+class JournalFilterSet(CollectionRelatedFilterSet):
     class Meta:
         model = models.Journal
         fields = [
@@ -314,7 +311,9 @@ class SciELOJournalCreateView(CommonControlFieldCreateView):
     initial = {"status": "?"}
 
 
-class SciELOJournalAdminViewSet(UserScopedViewSetMixin, CommonControlFieldViewSet):
+class SciELOJournalAdminViewSet(
+    UserScopedViewSetMixin, CollectionFilterViewSetMixin, CommonControlFieldViewSet
+):
 
     model = models.SciELOJournal
     inspect_view_enabled = True
@@ -382,7 +381,7 @@ class SciELOJournalAdminViewSet(UserScopedViewSetMixin, CommonControlFieldViewSe
         )
 
 
-class AMJournalAdmin(LegacyRecordSnippetViewSet):
+class AMJournalAdmin(CollectionFilterViewSetMixin, LegacyRecordSnippetViewSet):
     model = models.AMJournal
     menu_label = _("AM Journal")
     menu_icon = "folder"
@@ -392,7 +391,7 @@ class AMJournalAdmin(LegacyRecordSnippetViewSet):
     search_fields = ("pid",)
 
 
-class JournalTableOfContentsViewSet(SnippetViewSet):
+class JournalTableOfContentsViewSet(CollectionFilterViewSetMixin, SnippetViewSet):
     model = models.JournalTableOfContents
     menu_label = _("Journal Table of Contents")
     menu_icon = "list-ul"

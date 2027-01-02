@@ -599,7 +599,7 @@ class Journal(CommonControlField, ClusterableModel):
         return str(self)
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         user = get_current_user()
 
         if not user or not user.is_authenticated:
@@ -827,7 +827,7 @@ class Journal(CommonControlField, ClusterableModel):
             .filter(collection__is_active=True)
             .values_list("collection__acron3", flat=True)
         )
-    
+
     def get_url_logo(self, root_url=None):
         if not self.logo:
             return None
@@ -1139,7 +1139,7 @@ class Journal(CommonControlField, ClusterableModel):
         )
         institution_history.journal = self
         institution_history.organization = organization
-        
+
         # Populate RawOrganizationMixin fields
         institution_history.raw_text = original_data
         institution_history.raw_institution_name = raw_institution_name
@@ -1165,7 +1165,7 @@ class Journal(CommonControlField, ClusterableModel):
                 institution_history.raw_state_name = raw_state
 
         institution_history.raw_city_name = raw_city_name
-        
+
         institution_history.save()
         return institution_history
 
@@ -1541,8 +1541,8 @@ class OpenAccess(Orderable, RichTextWithLanguage, CommonControlField):
         null=True,
         blank=True,
         help_text=_(
-            """Open access refers to the practice of making research publications freely available to the public without subscription or payment barriers. 
-            This ensures that research findings are accessible to anyone with an internet connection, promoting the dissemination of knowledge and fostering collaboration and innovation."""
+            "Open access refers to the practice of making research publications freely available to the public without subscription or payment barriers. \n"
+            "            This ensures that research findings are accessible to anyone with an internet connection, promoting the dissemination of knowledge and fostering collaboration and innovation."
         ),
     )
     journal = ParentalKey(
@@ -2407,15 +2407,15 @@ class JournalParallelTitle(TextWithLang):
     def get(cls, official_journal, text, language=None):
         """
         Recupera um JournalParallelTitle existente, tratando múltiplos objetos.
-        
+
         Args:
             official_journal: Instância do OfficialJournal
             text: Texto do título paralelo
             language: Idioma do título (opcional)
-            
+
         Returns:
             JournalParallelTitle: Primeiro objeto encontrado
-            
+
         Raises:
             cls.DoesNotExist: Se nenhum objeto for encontrado
         """
@@ -2432,27 +2432,27 @@ class JournalParallelTitle(TextWithLang):
                 text=text,
                 language=language
             ).first()
-            
+
             # Remove os duplicados
             cls.objects.filter(
                 official_journal=official_journal,
                 text=text,
                 language=language
             ).exclude(id=obj.id).delete()
-            
+
             return obj
 
     @classmethod
     def create(cls, official_journal, text, language=None, user=None):
         """
         Cria um novo JournalParallelTitle, removendo duplicados se existirem.
-        
+
         Args:
             official_journal: Instância do OfficialJournal
             text: Texto do título paralelo
             language: Idioma do título (opcional)
             user: Usuário criador (opcional)
-            
+
         Returns:
             JournalParallelTitle: Objeto criado
         """
@@ -2462,7 +2462,7 @@ class JournalParallelTitle(TextWithLang):
             text=text,
             language=language
         ).delete()
-        
+
         obj = cls(
             official_journal=official_journal,
             text=text,
@@ -2477,33 +2477,33 @@ class JournalParallelTitle(TextWithLang):
     def create_or_update(cls, official_journal, text, language=None, user=None):
         """
         Cria ou atualiza um JournalParallelTitle.
-        
+
         Args:
             official_journal: Instância do OfficialJournal
             text: Texto do título paralelo
             language: Idioma do título (opcional)
             user: Usuário (opcional)
-            
+
         Returns:
             JournalParallelTitle: Objeto criado ou atualizado
         """
         try:
             # Tenta recuperar objeto existente
             obj = cls.get(official_journal=official_journal, text=text, language=language)
-            
+
             # Atualiza campos se necessário
             if user and not obj.creator:
                 obj.creator = user
             if user:
                 obj.updated_by = user
             obj.save()
-            
+
             return obj
         except cls.DoesNotExist:
             # Cria novo objeto se não existir
             return cls.create(
                 official_journal=official_journal,
-                text=text, 
+                text=text,
                 language=language,
                 user=user
             )
@@ -3425,7 +3425,7 @@ class JournalTableOfContents(CharFieldLangMixin, CommonControlField):
         return str(self)
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return JournalTableOfContents.objects.filter(
             text__icontains=search_term
         ).distinct()
@@ -3524,7 +3524,7 @@ class JournalTocSection(Orderable, CommonControlField, ClusterableModel):
     ]
 
     @staticmethod
-    def autocomplete_custom_queryset_filter(search_term):
+    def autocomplete_custom_queryset_filter(search_term, request=None):
         return JournalTocSection.objects.filter(
             toc_items__text__icontains=search_term
         ).distinct()
@@ -3605,7 +3605,6 @@ class AMJournal(BaseLegacyRecord):
             ObjectList(panels_articlemeta, heading=_("ArticleMeta")),
         ]
     )
-
 
 
 class ClassicWebsitePageHTML(models.Model):

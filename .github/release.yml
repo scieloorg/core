@@ -1,0 +1,23 @@
+# Categorias das notas de release, usadas pelo botão "Generate release notes"
+# do GitHub e por .github/scripts/release_notes.py.
+# O PR entra na primeira categoria que tiver um dos seus labels.
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+  categories:
+    - title: Quebra compatibilidade
+      labels:
+        - breaking-change
+    - title: Novas funcionalidades
+      labels:
+        - enhancement
+        - feature
+    - title: Melhorias
+      labels:
+        - improvement
+        - bug
+        - performance
+    - title: Outras mudanças
+      labels:
+        - "*"

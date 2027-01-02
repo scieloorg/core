@@ -21,22 +21,37 @@ concurrency:
 jobs:
   linter:
     runs-on: ubuntu-latest
+    env:
+      FROM_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+      TO_REF: ${{ github.sha }}
     steps:
 
       - name: Checkout Code Repository
         uses: actions/checkout@v3
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
-          python-version: "3.9"
+          python-version: "3.11"
           cache: pip
           cache-dependency-path: |
             requirements/base.txt
             requirements/local.txt
 
+      # verifica apenas os arquivos alterados, pois há arquivos antigos fora do padrão
       - name: Run pre-commit
+        id: pre-commit
         uses: pre-commit/action@v3.0.0
+        with:
+          extra_args: --from-ref ${{ env.FROM_REF }} --to-ref ${{ env.TO_REF }}
+
+      # Black e isort ficam no estágio pre-push, que a etapa anterior não executa;
+      # roda mesmo se ela reprovar, para mostrar todos os problemas de uma vez
+      - name: Run pre-commit (pre-push stage)
+        if: ${{ success() || steps.pre-commit.outcome == 'failure' }}
+        run: pre-commit run --show-diff-on-failure --color=always --hook-stage pre-push --from-ref "$FROM_REF" --to-ref "$TO_REF"
 
   # With no caching at all the entire ci process takes 4m 30s to complete!
   pytest:
@@ -48,7 +63,7 @@ jobs:
         uses: actions/checkout@v3
 
       - name: Prepare writable directories
-        run: sudo install -d -o 1000 -g 1000 -m 0755 logs
+        run: sudo install -d -o 1000 -g 1000 -m 0755 logs staticfiles core/media
 
       - name: Build the Stack
         run:  docker compose -f local.yml build

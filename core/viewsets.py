@@ -4,6 +4,8 @@ from wagtail.permission_policies import ModelPermissionPolicy
 from wagtail.permissions import policy_registry
 from wagtail.snippets.views.snippets import CreateView, EditView, SnippetViewSet
 
+from collection.filters import CollectionFilterViewSetMixin
+
 
 class CommonControlFieldCreateView(CreateView):
     """
@@ -105,7 +107,7 @@ class LegacyRecordSnippetViewSet(CommonControlFieldViewSet):
         return NoAddPermissionPolicy(self.model)
 
 
-class ClassicWebsitePageHTMLViewSet(SnippetViewSet):
+class ClassicWebsitePageHTMLViewSet(CollectionFilterViewSetMixin, SnippetViewSet):
     """ViewSet base para as páginas coletadas do site clássico (journal.ClassicWebsitePageHTML)."""
 
     menu_icon = "code"
