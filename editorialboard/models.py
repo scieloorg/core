@@ -358,22 +358,28 @@ class EditorialBoardMember(CommonControlField, ClusterableModel, Orderable):
                 {
                     "fullname": member.fullname,
                     "researcher": researcher,
-                    "researcher_affiliation": researcher.affiliation
-                    if researcher
-                    else member.manual_institution_name,
-                    "researcher_orcid": researcher.orcid.orcid
-                    if researcher and researcher.orcid
-                    else None,
-                    "researcher_lattes": next(
-                        (
-                            item.identifier
-                            for item in researcher.researcher_ids.all()
-                            if item.source_name == "LATTES"
-                        ),
-                        None,
-                    )
-                    if researcher
-                    else None,
+                    "researcher_affiliation": (
+                        researcher.affiliation
+                        if researcher
+                        else member.manual_institution_name
+                    ),
+                    "researcher_orcid": (
+                        researcher.orcid.orcid
+                        if researcher and researcher.orcid
+                        else None
+                    ),
+                    "researcher_lattes": (
+                        next(
+                            (
+                                item.identifier
+                                for item in researcher.researcher_ids.all()
+                                if item.source_name == "LATTES"
+                            ),
+                            None,
+                        )
+                        if researcher
+                        else None
+                    ),
                 }
             )
         return editorial_board_by_latest_role
