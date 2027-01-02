@@ -8,8 +8,10 @@ from unittest.mock import MagicMock
 from celery.exceptions import SoftTimeLimitExceeded
 from django.test import SimpleTestCase, TestCase, override_settings
 
+from kombu.exceptions import OperationalError
+
 from tracker import choices as tracker_choices
-from tracker.execution import TaskExecution
+from tracker.execution import BrokerUnavailableError, TaskExecution
 from tracker.execution.resumable import (
     MaxContinuationsError,
     NotProgressingError,
@@ -118,17 +120,20 @@ class ResumptionTest(SimpleTestCase):
             clock.now = 101
         resumption.continue_task()
 
+        finish_kwargs = task_exec.finish.call_args.kwargs
+        self.assertTrue(finish_kwargs["continued"])
+        self.assertEqual(
+            finish_kwargs["progress"]["checkpoint"], {"pending": [2, 3]}
+        )
+        # o checkpoint é lido do TaskTracker, não vai na mensagem
         task.apply_async.assert_called_once_with(
+            task_id=finish_kwargs["progress"]["continuation_task_id"],
             kwargs={
                 "collection_acron": "scl",
                 "force_update": True,
-                "checkpoint": {"pending": [2, 3]},
                 "parent_execution_id": 99,
-            }
+            },
         )
-        finish_kwargs = task_exec.finish.call_args.kwargs
-        self.assertTrue(finish_kwargs["continued"])
-        self.assertEqual(finish_kwargs["progress"]["continuation_task_id"], "celery-id")
         self.assertEqual(finish_kwargs["progress"]["stopped_by"], "time_budget")
 
     def test_continuation_is_refused_without_progress(self):
@@ -160,8 +165,10 @@ class ResumptionTest(SimpleTestCase):
         clock.now = 101
         self.assertEqual(list(resumption.each("pending", [1, 2])), [])
         resumption.continue_task()
+        task.apply_async.assert_called_once()
         self.assertEqual(
-            task.apply_async.call_args.kwargs["kwargs"]["checkpoint"], {"pending": [1, 2]}
+            task_exec.finish.call_args.kwargs["progress"]["checkpoint"],
+            {"pending": [1, 2]},
         )
 
     def test_continuation_is_refused_after_the_maximum(self):
@@ -172,6 +179,18 @@ class ResumptionTest(SimpleTestCase):
         with self.assertRaises(MaxContinuationsError):
             resumption.continue_task()
         task.apply_async.assert_not_called()
+
+    @override_settings(BROKER_MAX_WAIT=0)
+    def test_broker_down_when_scheduling_interrupts_with_the_checkpoint(self):
+        clock = FakeClock()
+        resumption, task_exec, task = _resumption(clock=clock)
+        task.apply_async.side_effect = OperationalError("down")
+        for item in resumption.each("pending", [1, 2]):
+            clock.now = 101
+        resumption.continue_or_interrupt()
+        finish_kwargs = task_exec.finish.call_args.kwargs
+        self.assertIsInstance(finish_kwargs["exception"], BrokerUnavailableError)
+        self.assertEqual(finish_kwargs["progress"]["checkpoint"]["pending"], [2])
 
     def test_continue_or_interrupt_interrupts_when_refused(self):
         clock = FakeClock()
@@ -240,7 +259,7 @@ class ResumptionOtherLoopsTest(SimpleTestCase):
         self.assertTrue(resumption.should_stop())
         resumption.finish()
         self.assertEqual(
-            task.apply_async.call_args.kwargs["kwargs"]["checkpoint"],
+            task_exec.finish.call_args.kwargs["progress"]["checkpoint"],
             {"harvest": {"scl": {"page": 4}}},
         )
         self.assertTrue(task_exec.finish.call_args.kwargs["continued"])
