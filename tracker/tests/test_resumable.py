@@ -122,9 +122,7 @@ class ResumptionTest(SimpleTestCase):
 
         finish_kwargs = task_exec.finish.call_args.kwargs
         self.assertTrue(finish_kwargs["continued"])
-        self.assertEqual(
-            finish_kwargs["progress"]["checkpoint"], {"pending": [2, 3]}
-        )
+        self.assertEqual(finish_kwargs["progress"]["checkpoint"], {"pending": [2, 3]})
         # o checkpoint é lido do TaskTracker, não vai na mensagem
         task.apply_async.assert_called_once_with(
             task_id=finish_kwargs["progress"]["continuation_task_id"],
