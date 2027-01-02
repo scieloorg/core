@@ -103,12 +103,9 @@ def resume_execution(execution):
     """
     # a mudança de status reserva a execução: só um dos pedidos simultâneos
     # encontra os valores que leu
-    reserved = (
-        execution.checkpoint
-        and resumable_executions()
-        .filter(pk=execution.pk, status=execution.status, updated=execution.updated)
-        .update(status=choices.TASK_TRACK_STATUS_CONTINUED, updated=timezone.now())
-    )
+    reserved = execution.checkpoint and resumable_executions().filter(
+        pk=execution.pk, status=execution.status, updated=execution.updated
+    ).update(status=choices.TASK_TRACK_STATUS_CONTINUED, updated=timezone.now())
     if not reserved:
         raise NotResumableError(f"Execution {execution.pk} can not be resumed")
     try:
