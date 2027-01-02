@@ -7,8 +7,8 @@ import traceback
 from django.db.models import F, Q
 from packtools.sps.formats.am import am
 
-from article.models import Article, ArticleExporter, ArticleFunding, ArticleSource
 from article import choices
+from article.models import Article, ArticleExporter, ArticleFunding, ArticleSource
 from collection.models import Collection
 from core.exceptions import LegacyKeysExportNotAllowedError
 from core.mongodb import write_item
@@ -102,7 +102,7 @@ def export_article_to_articlemeta(
             external_data["pid_v3"] = article.pid_v3
 
         text_langs = article.get_text_langs()
-        
+
         article_data = {}
         for legacy_keys in legacy_keys_items:
             col = legacy_keys.get("collection")
@@ -309,7 +309,7 @@ def bulk_export_articles_to_articlemeta(
             until_pub_year=until_pub_year,
             from_updated_date=from_date,
             until_updated_date=until_date,
-            params=params
+            params=params,
         )
         if not queryset.exists():
             args = dict(
@@ -323,7 +323,9 @@ def bulk_export_articles_to_articlemeta(
             )
             raise ValueError(f"No articles found. Arguments: {args}")
 
-        for article in queryset.select_related("journal", "journal__official", "pp_xml").iterator():
+        for article in queryset.select_related(
+            "journal", "journal__official", "pp_xml"
+        ).iterator():
             try:
                 collections = article.collections or []
                 if collection_acron_list:
@@ -353,9 +355,9 @@ def bulk_export_articles_to_articlemeta(
                     },
                 )
                 continue
-        
+
         return True
-        
+
     except Exception as e:
         exc_type, exc_value, exc_traceback = sys.exc_info()
         UnexpectedEvent.create(
@@ -459,7 +461,8 @@ class ArticleIteratorBuilder:
     # ------------------------------------------------------------------
     def from_pid_provider(self, proc_status_list=None):
         filters = {
-            "proc_status__in": proc_status_list or [pid_provider_choices.PPXML_STATUS_TODO],
+            "proc_status__in": proc_status_list
+            or [pid_provider_choices.PPXML_STATUS_TODO],
         }
         if self.from_date:
             filters["updated__gte"] = self.from_date
@@ -478,13 +481,15 @@ class ArticleIteratorBuilder:
 
         q = Q()
         if params:
-            journal_issns = SciELOJournal.objects.select_related(
-                "journal__official"
-            ).filter(
-                **params
-            ).values_list(
-                "journal__official__issn_print", "journal__official__issn_electronic"
-            ).distinct()
+            journal_issns = (
+                SciELOJournal.objects.select_related("journal__official")
+                .filter(**params)
+                .values_list(
+                    "journal__official__issn_print",
+                    "journal__official__issn_electronic",
+                )
+                .distinct()
+            )
 
             issn_list = set()
             for issn_print, issn_electronic in journal_issns:
@@ -570,8 +575,11 @@ class ArticleIteratorBuilder:
             qs = Q()
         else:
             qs = (
-                Q(pid_provider_xml__proc_status__in=pid_provider_choices.PPXML_STATUS_TO_CREATE_OR_UPDATE_ARTICLE_SOURCE) |
-                Q(pid_provider_xml__isnull=True) | Q(file__isnull=True)
+                Q(
+                    pid_provider_xml__proc_status__in=pid_provider_choices.PPXML_STATUS_TO_CREATE_OR_UPDATE_ARTICLE_SOURCE
+                )
+                | Q(pid_provider_xml__isnull=True)
+                | Q(file__isnull=True)
             )
         yield from ArticleSource.objects.filter(
             qs,
@@ -586,7 +594,10 @@ class ArticleIteratorBuilder:
         if Collection.objects.count() == 0:
             Collection.load(self.user)
 
-        collection_acrons = self.collection_acron_list or Collection.objects.values_list("acron3", flat=True).distinct()
+        collection_acrons = (
+            self.collection_acron_list
+            or Collection.objects.values_list("acron3", flat=True).distinct()
+        )
 
         for collection_acron in collection_acrons:
             for harvester in self._build_harvesters(collection_acron):
@@ -690,4 +701,6 @@ class ArticleIteratorBuilder:
             .distinct()
         )
         for journal_pid in journal_pids:
-            yield AMHarvester("article", collection_acron, journal=journal_pid, **kwargs)
+            yield AMHarvester(
+                "article", collection_acron, journal=journal_pid, **kwargs
+            )
