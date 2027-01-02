@@ -1,11 +1,9 @@
-import os
 import logging
+import os
 import sys
 from io import BytesIO
-from zipfile import ZipFile
-
 from tempfile import NamedTemporaryFile, TemporaryDirectory
-from config.settings.base import TASK_EXPIRES, TASK_TIMEOUT, RUN_ASYNC
+from zipfile import ZipFile
 
 from celery.exceptions import TimeoutError
 from rest_framework import status as rest_framework_status
@@ -15,14 +13,20 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
-from core.utils.profiling_tools import profile_endpoint, profile_method  # ajuste o import conforme sua estrutura
+from config.settings.base import RUN_ASYNC, TASK_EXPIRES, TASK_TIMEOUT
+from core.utils.profiling_tools import (  # ajuste o import conforme sua estrutura
+    profile_endpoint,
+    profile_method,
+)
+from pid_provider.api.v1.permissions import CanEliminatePidProviderXML
+from pid_provider.api.v1.serializers import EliminatePidV3Serializer
 from pid_provider.provider import PidProvider
+from pid_provider.record_elimination import eliminate_pid_v3
 from pid_provider.tasks import (
     task_delete_provide_pid_tmp_zip,
     task_provide_pid_for_xml_zip,
 )
 from tracker.models import UnexpectedEvent
-
 
 STATUS_MAPPING = {
     "created": rest_framework_status.HTTP_201_CREATED,
@@ -117,7 +121,9 @@ class PidProviderViewSet(
                 result_status = rest_framework_status.HTTP_400_BAD_REQUEST
             else:
                 result_status = STATUS_MAPPING.get(result.get("record_status"))
-            return Response([result], status=result_status or rest_framework_status.HTTP_200_OK)
+            return Response(
+                [result], status=result_status or rest_framework_status.HTTP_200_OK
+            )
 
     @profile_method
     def run_async(self, user, uploaded_file):
@@ -140,7 +146,9 @@ class PidProviderViewSet(
                 # queue=queue,
             )
             try:
-                result = response.get(timeout=TASK_TIMEOUT)  # Espera no máximo X segundos
+                result = response.get(
+                    timeout=TASK_TIMEOUT
+                )  # Espera no máximo X segundos
             except TimeoutError:
                 # Timeout atingido - task ainda está rodando
                 result = {
@@ -172,7 +180,6 @@ class PidProviderViewSet(
                 priority=TASK_LOW_PRIORITY,
             )
             return result
-
 
     @profile_method
     def run_sync(self, user, uploaded_file):
@@ -294,3 +301,34 @@ class FixPidV2ViewSet(
                 {"error_type": str(type(e)), "error_message": str(e)},
                 status=rest_framework_status.HTTP_400_BAD_REQUEST,
             )
+
+
+class EliminatePidV3ViewSet(GenericViewSet):
+    """
+    Elimina um pid v3 indesejável, com o artigo e tudo o que está ligado a ele,
+    por comando do Upload. Ver pid_provider.record_elimination
+    """
+
+    http_method_names = ["post"]
+    permission_classes = [CanEliminatePidProviderXML]
+    serializer_class = EliminatePidV3Serializer
+
+    @profile_endpoint
+    def create(self, request):
+        """
+        curl -X POST \\
+            -d "pid_v3=67CrZnsyZLpV7dyR7dgp6Vt" \\
+            -H 'Authorization: Bearer <access>' \\
+            http://localhost:8000/api/v2/pid/eliminate_pid_v3/
+
+        Return
+        ------
+        200 {"pid_v3": "...", "record_status": "eliminated",
+             "total_records": 1, "total_articles": 1}
+        200 {"pid_v3": "...", "record_status": "not_found"}
+        400 pid_v3 ausente ou inválido
+        403 usuário sem a permissão de excluir registros de PID
+        """
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return Response(eliminate_pid_v3(request.user, **serializer.validated_data))

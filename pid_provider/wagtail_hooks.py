@@ -1,16 +1,19 @@
+from django.core.exceptions import PermissionDenied
 from django.utils.translation import gettext_lazy as _
+from wagtail import hooks
 from wagtail.snippets.models import register_snippet
 from wagtail.snippets.views.snippets import SnippetViewSetGroup
 
 from collection.filters import CollectionFilterViewSetMixin
 from config.menu import get_menu_order
-from core.viewsets import CommonControlFieldViewSet
+from core.viewsets import CommonControlFieldViewSet, ReadOnlyPermissionPolicy
 from pid_provider.models import (
     FixPidV2,
     OtherPid,
     PidProviderConfig,
     PidProviderXML,
     PidProviderXMLRegistration,
+    PidV3Elimination,
     XMLVersion,
 )
 
@@ -184,6 +187,7 @@ class XMLVersionViewSet(CommonControlFieldViewSet):
         "available_since",
     )
 
+
 class PidProviderXMLRegistrationViewSet(CommonControlFieldViewSet):
     model = PidProviderXMLRegistration
     icon = "doc-empty-inverse"
@@ -218,6 +222,42 @@ class PidProviderXMLRegistrationViewSet(CommonControlFieldViewSet):
         return queryset.select_related("pid_provider_xml")
 
 
+class PidV3EliminationViewSet(CommonControlFieldViewSet):
+    """Auditoria: somente consulta."""
+
+    model = PidV3Elimination
+    menu_label = _("PID v3 eliminations")
+    menu_name = "pid_v3_elimination"
+    icon = "bin"
+    ordering = ["-created"]
+    list_per_page = 50
+    inspect_view_enabled = True
+    list_display = ["pid_v3", "total_records", "total_articles", "creator", "created"]
+    list_filter = {"created": ["gte", "lte"]}
+    search_fields = ("pid_v3",)
+    inspect_view_fields = [
+        "pid_v3",
+        "total_records",
+        "total_articles",
+        "creator",
+        "created",
+        "detail",
+    ]
+    list_export = inspect_view_fields
+    export_filename = "pid_v3_eliminations"
+
+    @property
+    def permission_policy(self):
+        return ReadOnlyPermissionPolicy(self.model)
+
+
+@hooks.register("before_delete_snippet")
+def keep_pid_v3_eliminations(request, instances):
+    """A exclusão em lote do Wagtail não consulta a permission_policy."""
+    if any(isinstance(instance, PidV3Elimination) for instance in instances):
+        raise PermissionDenied
+
+
 # Grupo de ViewSets
 class PidProviderViewSetGroup(SnippetViewSetGroup):
     menu_label = _("Pid Provider")
@@ -230,6 +270,7 @@ class PidProviderViewSetGroup(SnippetViewSetGroup):
         PidProviderConfigViewSet,
         XMLVersionViewSet,
         PidProviderXMLRegistrationViewSet,
+        PidV3EliminationViewSet,
     )
 
 

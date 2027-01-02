@@ -28,14 +28,17 @@ class CommonControlFieldViewSet(SnippetViewSet):
     add_view_class = CommonControlFieldCreateView
     edit_view_class = CommonControlFieldEditView
 
-class NoAddPermissionPolicy(ModelPermissionPolicy):
+
+class DeniedActionsPermissionPolicy(ModelPermissionPolicy):
     """
-    Permission policy que nega a ação "add" para todos os usuários
+    Permission policy que nega ``denied_actions`` para todos os usuários
     (inclusive superusuários); demais ações seguem ModelPermissionPolicy.
     """
 
+    denied_actions = ()
+
     def user_has_permission(self, user, action):
-        if action == "add":
+        if action in self.denied_actions:
             return False
         return super().user_has_permission(user, action)
 
@@ -43,10 +46,22 @@ class NoAddPermissionPolicy(ModelPermissionPolicy):
         return any(self.user_has_permission(user, action) for action in actions)
 
     def users_with_any_permission(self, actions):
-        actions = [action for action in actions if action != "add"]
+        actions = [action for action in actions if action not in self.denied_actions]
         if not actions:
             return get_user_model().objects.none()
         return super().users_with_any_permission(actions)
+
+
+class NoAddPermissionPolicy(DeniedActionsPermissionPolicy):
+    """Registros criados somente pelo sistema."""
+
+    denied_actions = ("add",)
+
+
+class ReadOnlyPermissionPolicy(DeniedActionsPermissionPolicy):
+    """Registros que só podem ser consultados, como os de auditoria."""
+
+    denied_actions = ("add", "change", "delete")
 
 
 class LegacyRecordSnippetViewSet(CommonControlFieldViewSet):

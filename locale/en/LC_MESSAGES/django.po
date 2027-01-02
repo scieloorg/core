@@ -5492,3 +5492,23 @@ msgstr "Clear"
 #, python-format
 msgid "Issue saved, but it could not be associated with its collections: %s"
 msgstr ""
+
+#: pid_provider/models.py
+msgid "PID v3"
+msgstr "PID v3"
+
+#: pid_provider/models.py
+msgid "PID records"
+msgstr "PID records"
+
+#: pid_provider/models.py
+msgid "Detail"
+msgstr "Detail"
+
+#: pid_provider/models.py
+msgid "PID v3 elimination"
+msgstr "PID v3 elimination"
+
+#: pid_provider/models.py
+msgid "PID v3 eliminations"
+msgstr "PID v3 eliminations"
