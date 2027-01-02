@@ -1,0 +1,4 @@
+{% for cell in row.cells %}
+    <td>{{ cell.count }}</td><td>{{ cell.percent|floatformat:2 }}</td>
+{% endfor %}
+<td>{{ row.total }}</td>
