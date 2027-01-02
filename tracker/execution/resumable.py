@@ -18,6 +18,10 @@ Retomada de tasks longas após interrupção.
   que parou). A execução que parou fica com o status "continued".
 - O ``SoftTimeLimitExceeded`` também gera continuação, a partir do último
   item concluído (o item em curso é refeito).
+- Além do orçamento de tempo, a task pode informar outras condições de
+  parada com ``stop_when`` (ex.: a fila que ela alimenta está cheia). A
+  continuação vai para o fim da fila e só começa quando as mensagens à sua
+  frente forem consumidas, sem ocupar um worker durante a espera.
 - A continuação é recusada (a execução fica interrompida, com o motivo) se
   o checkpoint não mudou desde o recebido (refazer os mesmos itens não é
   avanço) ou se passou de
@@ -47,6 +51,7 @@ from contextlib import contextmanager
 from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 
+from tracker.execution.dispatch import send_waiting_for_broker
 from tracker.execution.record import TaskExecution
 
 # parâmetros acrescentados pela continuação; não fazem parte da chamada original
@@ -127,6 +132,8 @@ class Resumption:
         self._cursors = {}
         # chave do estado -> função que devolve o ponto de parada
         self._sources = {}
+        # motivo da parada -> função que diz se é hora de parar
+        self._stop_conditions = {}
 
     @property
     def resuming(self):
@@ -138,10 +145,32 @@ class Resumption:
         return self.stopped_by is not None
 
     def should_stop(self):
-        """True (e a execução fica parada) se passou do orçamento de tempo."""
-        if not self.stopped and self._clock() > self.deadline:
+        """
+        True (e a execução fica parada) se passou do orçamento de tempo ou
+        se ocorreu uma das condições de ``stop_when``. Estas só valem depois
+        de algum passo concluído, para que cada execução sempre avance.
+        """
+        if self.stopped:
+            return True
+        if self._clock() > self.deadline:
             self.stopped_by = "time_budget"
+        elif self.done:
+            self.stopped_by = next(
+                (
+                    reason
+                    for reason, condition in self._stop_conditions.items()
+                    if condition()
+                ),
+                None,
+            )
         return self.stopped
+
+    def stop_when(self, reason, condition):
+        """
+        ``condition()`` é consultada a cada ``should_stop``: se for True, a
+        execução para por ``reason`` e agenda a continuação.
+        """
+        self._stop_conditions[reason] = condition
 
     def step(self):
         """Conta um passo concluído e grava o progresso, se for a hora."""
@@ -243,12 +272,14 @@ class Resumption:
                 f"Stopped by {self.stopped_by} after {number} continuations "
                 f"(RESUMABLE_TASK_MAX_CONTINUATIONS): continuation not scheduled"
             )
-        result = self.task.apply_async(
+        result = send_waiting_for_broker(
+            self.task.apply_async,
+            on_recovery=self.task_exec.add_event,
             kwargs={
                 **self.kwargs,
                 "checkpoint": checkpoint,
                 "parent_execution_id": self.task_exec.tracker_id,
-            }
+            },
         )
         progress = self.progress()
         progress["continuation_task_id"] = getattr(result, "id", None)
