@@ -27,9 +27,12 @@ class UnexpectedEventModelAdmin(SnippetViewSet):
         "exception_type",
         "exception_msg",
         "created",
-        "updated"
+        "updated",
     )
-    list_filter = ("action", "exception_type", )
+    list_filter = (
+        "action",
+        "exception_type",
+    )
     search_fields = (
         "exception_msg",
         "detail",
@@ -63,7 +66,10 @@ class HelloModelAdmin(SnippetViewSet):
         "traceback",
         "created",
     )
-    list_filter = ("status", "exception_type",)
+    list_filter = (
+        "status",
+        "exception_type",
+    )
     search_fields = (
         "exception_msg",
         "detail",
