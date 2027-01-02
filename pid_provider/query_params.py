@@ -50,7 +50,7 @@ def get_place(xml_adapter):
     """
     Fascículo e localização do artigo, normalizados como em PidProviderXML
     (ver PidProviderXML._add_issue). Não entra na nota: é usado para rever o
-    candidato reprovado (ver match_review.is_same_place).
+    candidato reprovado (ver match_review.is_same_location_in_issue).
     """
     return {
         "pub_year": xml_adapter.pub_year or xml_adapter.article_pub_year,
