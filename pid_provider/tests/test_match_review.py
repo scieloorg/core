@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
-from pid_provider.match_review import is_same_location_in_issue, review_match
+from pid_provider.match_review import is_same_position_in_issue, review_match
 from pid_provider.models import PidProviderXML
 from pid_provider.query_params import compare
 from pid_provider.tests.test_register_multi_collection import (
@@ -165,7 +165,7 @@ def get_registered(**kwargs):
 
 
 def get_input_data(pid_v2=PSI_V2, **kwargs):
-    place = {
+    position = {
         "pub_year": "2009",
         "volume": "20",
         "number": "3",
@@ -173,35 +173,35 @@ def get_input_data(pid_v2=PSI_V2, **kwargs):
         "elocation_id": None,
         "fpage": "333",
     }
-    return {"pid_v2": pid_v2, "place": {**place, **kwargs}}
+    return {"pid_v2": pid_v2, "position": {**position, **kwargs}}
 
 
-class IsSameLocationInIssueTest(SimpleTestCase):
+class IsSamePositionInIssueTest(SimpleTestCase):
     def test_same_page(self):
         other_order = "S1678-51772009000300009"
         self.assertTrue(
-            is_same_location_in_issue(get_registered(), get_input_data(other_order))
+            is_same_position_in_issue(get_registered(), get_input_data(other_order))
         )
 
     def test_same_elocation_id(self):
         registered = get_registered(fpage=None, elocation_id="e1")
         input_data = get_input_data(None, fpage=None, elocation_id="e1")
-        self.assertTrue(is_same_location_in_issue(registered, input_data))
+        self.assertTrue(is_same_position_in_issue(registered, input_data))
 
     def test_same_order(self):
         # ex.: v17n1-a06, com a página 75 em scl e 55 em psi
         self.assertTrue(
-            is_same_location_in_issue(get_registered(), get_input_data(fpage="55"))
+            is_same_position_in_issue(get_registered(), get_input_data(fpage="55"))
         )
 
     def test_other_page_and_other_order(self):
         input_data = get_input_data("S1678-51772009000300009", fpage="55")
-        self.assertFalse(is_same_location_in_issue(get_registered(), input_data))
+        self.assertFalse(is_same_position_in_issue(get_registered(), input_data))
 
     def test_no_page_and_no_order(self):
         registered = get_registered(fpage=None)
         self.assertFalse(
-            is_same_location_in_issue(registered, get_input_data(None, fpage=None))
+            is_same_position_in_issue(registered, get_input_data(None, fpage=None))
         )
 
     def test_other_issue(self):
@@ -214,13 +214,13 @@ class IsSameLocationInIssueTest(SimpleTestCase):
             with self.subTest(field=field):
                 input_data = get_input_data(**{field: value})
                 self.assertFalse(
-                    is_same_location_in_issue(get_registered(), input_data)
+                    is_same_position_in_issue(get_registered(), input_data)
                 )
 
     def test_article_without_issue(self):
         registered = get_registered(volume=None, number=None)
         input_data = get_input_data(volume=None, number=None)
-        self.assertFalse(is_same_location_in_issue(registered, input_data))
+        self.assertFalse(is_same_position_in_issue(registered, input_data))
 
 
 class ReviewMatchTest(SimpleTestCase):
