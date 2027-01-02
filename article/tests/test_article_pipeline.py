@@ -4,9 +4,15 @@ from unittest.mock import MagicMock, patch, call
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
+from django.test import override_settings
+from kombu.exceptions import OperationalError
 
 from article.models import Article
-from tracker.execution import MaxContinuationsError, NotProgressingError
+from tracker.execution import (
+    BrokerUnavailableError,
+    MaxContinuationsError,
+    NotProgressingError,
+)
 
 # Ajuste este caminho se as tasks estiverem em outro módulo.
 MODULE_PATH = "article.tasks"
@@ -241,6 +247,75 @@ class TestTaskHarvestArticles(HarvestTestMixin, unittest.TestCase):
         self.assertEqual(error["type"], "RuntimeError")
         self.assertEqual(self.tracker.total_processed, 1)
         self.assertEqual(self.summary()["result"], "completed with errors")
+
+    @override_settings(BROKER_MAX_WAIT=60, BROKER_RETRY_INTERVAL=5)
+    def test_waits_for_the_broker_and_sends_the_same_document(self):
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleIteratorBuilder") as MockBuilder, \
+             patch("tracker.execution.dispatch.time.sleep") as mock_sleep, \
+             patch(f"{MODULE_PATH}.task_process_article_pipeline") as mock_pipeline:
+            mock_get_user.return_value = make_user()
+            MockBuilder.return_value.from_harvest.return_value = iter([
+                {"xml_url": "http://a", "collection_acron": "scl", "pid": "S1"},
+            ])
+            mock_pipeline.delay.side_effect = [OperationalError("down"), None]
+
+            task_harvest_articles(collection_acron_list=["scl"])
+
+        self.assertEqual(
+            [c.kwargs["pid"] for c in mock_pipeline.delay.call_args_list], ["S1", "S1"]
+        )
+        mock_sleep.assert_called_once_with(5)
+        self.assertEqual(self.tracker.total_processed, 1)
+        self.assertEqual(self.summary()["result"], "completed")
+
+    @override_settings(BROKER_MAX_WAIT=0)
+    def test_broker_down_for_too_long_interrupts_with_the_checkpoint(self):
+        checkpoint = {"scl|": {"page": 67}}
+        builder = FakeBuilder(
+            items=[
+                {"xml_url": "http://a", "collection_acron": "scl", "pid": "S1"},
+                {"xml_url": "http://b", "collection_acron": "scl", "pid": "S2"},
+            ],
+            checkpoint=checkpoint,
+        )
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleIteratorBuilder", side_effect=builder.build), \
+             patch(f"{MODULE_PATH}.UnexpectedEvent") as MockEvent, \
+             patch(f"{MODULE_PATH}.task_process_article_pipeline") as mock_pipeline:
+            mock_get_user.return_value = make_user()
+            mock_pipeline.delay.side_effect = OperationalError("down")
+            with self.assertRaises(BrokerUnavailableError):
+                task_harvest_articles(collection_acron_list=["scl"])
+
+        # não passa para o documento seguinte
+        self.assertEqual(mock_pipeline.delay.call_count, 1)
+        self.assertEqual(
+            self.finish_kwargs()["progress"]["checkpoint"], {"harvest": checkpoint}
+        )
+        MockEvent.create.assert_called_once()
+
+    def test_full_queue_stops_and_schedules_continuation(self):
+        builder = FakeBuilder(
+            items=[{"xml_url": "http://a", "collection_acron": "scl", "pid": "S1"}],
+            checkpoint={"scl|": {"page": 2}},
+        )
+        with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
+             patch(f"{MODULE_PATH}.ArticleIteratorBuilder", side_effect=builder.build), \
+             patch(f"{MODULE_PATH}.task_process_article_pipeline"), \
+             patch(f"{MODULE_PATH}.queue_is_full", return_value=True), \
+             patch.object(task_harvest_articles, "apply_async") as mock_apply:
+            mock_get_user.return_value = make_user()
+            task_harvest_articles(collection_acron_list=["scl"])
+
+        self.assertEqual(
+            mock_apply.call_args.kwargs["kwargs"]["checkpoint"],
+            {"harvest": {"scl|": {"page": 2}}},
+        )
+        self.assertEqual(self.finish_kwargs()["progress"]["stopped_by"], "queue_full")
+
+    def test_pipeline_result_is_not_stored(self):
+        self.assertTrue(task_process_article_pipeline.ignore_result)
 
     def _run(self, builder, **kwargs):
         with patch(f"{MODULE_PATH}._get_user") as mock_get_user, \
