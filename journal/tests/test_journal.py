@@ -491,6 +491,3 @@ class TestClassicWebsiteGetJournalXml(TestCase):
         called_url = mock_get.call_args[0][0]
         self.assertNotIn("http://https://", called_url)
         self.assertTrue(called_url.startswith("https://www.scielo.br/"))
-
-
-
