@@ -329,6 +329,16 @@ class TaskTracker(BaseEvent):
         FieldPanel("detail", widget=ReadOnlyPrettyJSONWidget()),
     ]
 
+    @property
+    def checkpoint(self):
+        """Ponto de parada gravado (ver tracker.execution.resumable)."""
+        return (self.progress or {}).get("checkpoint")
+
+    @property
+    def params(self):
+        """Parâmetros da chamada (ver tracker.execution.record)."""
+        return (self.detail or {}).get("2_params") or {}
+
     @classmethod
     def create(
         cls,
