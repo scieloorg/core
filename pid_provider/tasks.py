@@ -15,7 +15,8 @@ from tracker.models import UnexpectedEvent
 # from django.utils.translation import gettext_lazy as _
 
 
-@celery_app.task(bind=True)
+# ignore_result=False: a API espera o resultado (pid_provider.api.v1.views)
+@celery_app.task(bind=True, ignore_result=False)
 def task_provide_pid_for_xml_zip(
     self,
     username=None,
