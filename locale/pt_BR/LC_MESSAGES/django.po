@@ -54,21 +54,17 @@ msgstr "excluído"
 msgid "undefined"
 msgstr "indefinido"
 
-#, fuzzy
-#| msgid "Is valid?"
 msgid "invalid"
-msgstr "É válido?"
+msgstr "inválido"
 
-#, fuzzy
-#| msgid "Completed"
 msgid "completed"
-msgstr "Concluído"
+msgstr "concluído"
 
 msgid "duplicated"
-msgstr ""
+msgstr "duplicado"
 
 msgid "deduplicated"
-msgstr ""
+msgstr "deduplicado"
 
 #, fuzzy
 #| msgid "*dados precisam estar disponíveis em alfabeto romano"
@@ -3764,13 +3760,9 @@ msgstr ""
 msgid "To do"
 msgstr "A fazer"
 
-#, fuzzy
-#| msgid "Editing"
 msgid "waiting"
-msgstr "Editando"
+msgstr "aguardando"
 
-#, fuzzy
-#| msgid "ignored"
 msgid "ignore"
 msgstr "ignorado"
 
@@ -5690,6 +5682,102 @@ msgstr "Configuração de Validação"
 
 msgid "SciELO Publishing Schema"
 msgstr "Esquema de Publicação SciELO"
+
+#: report
+msgid "Collection and publication year"
+msgstr "Coleção e ano de publicação"
+
+#: report
+msgid "Publication year"
+msgstr "Ano de publicação"
+
+#: report
+msgid "Publication year from"
+msgstr "Ano de publicação de"
+
+#: report
+msgid "Publication year to"
+msgstr "Ano de publicação até"
+
+#: report
+msgid "Please enter a 4-digit year, such as 2024."
+msgstr "Informe o ano com 4 dígitos, por exemplo, 2024."
+
+#: report
+msgid "The final year must be the same as or later than the initial year."
+msgstr "O ano final precisa ser igual ou posterior ao ano inicial."
+
+#: report
+msgid "Not informed"
+msgstr "Não informado"
+
+#: report
+msgid "No collection"
+msgstr "Sem coleção"
+
+#: report
+msgid "Difference"
+msgstr "Diferença"
+
+#: report
+msgid "PID Provider XML by status"
+msgstr "XML do Provedor de PID por status"
+
+#: report
+msgid "Article sources by status"
+msgstr "Fontes de artigos por status"
+
+#: report
+msgid "Articles by status"
+msgstr "Artigos por status"
+
+#: report
+msgid "Comparison of record totals"
+msgstr "Comparação dos totais de registros"
+
+#: report
+msgid "Number of PID Provider XML records in each processing status (proc_status)."
+msgstr "Quantidade de registros de XML do Provedor de PID em cada status de processamento (proc_status)."
+
+#: report
+msgid "Number of article sources in each status. The publication year comes from the related PID Provider XML, so sources without this link appear as “No year”."
+msgstr "Quantidade de fontes de artigos em cada status. O ano de publicação vem do XML do Provedor de PID relacionado; por isso, as fontes sem esse vínculo aparecem como “Sem ano”."
+
+#: report
+msgid "Number of articles in each data status (data_status). The collections are those of the article's journal."
+msgstr "Quantidade de artigos em cada status dos dados (data_status). As coleções são as do periódico do artigo."
+
+#: report
+msgid "Totals of PID Provider XML, article sources and articles side by side. PID Provider XML is the reference: the difference shows how many records each of the others has above or below it. It is natural that not every record has an article source."
+msgstr "Totais de XML do Provedor de PID, fontes de artigos e artigos, lado a lado. O XML do Provedor de PID é a referência: a diferença mostra quantos registros cada um dos outros tem a mais ou a menos. É natural que nem todos os registros tenham fonte de artigo."
+
+#: report
+msgid "The publication year is that of the online publication or, when it is missing, that of the issue."
+msgstr "O ano de publicação é o da publicação online ou, na falta dele, o do fascículo."
+
+#: report
+msgid "A record that belongs to more than one collection is counted in each of them, but only once in the total."
+msgstr "Um registro que pertence a mais de uma coleção é contado em cada uma delas, mas uma única vez no total."
+
+#: report
+msgid "We found no records for these filters. Try another collection or a wider range of years."
+msgstr "Não encontramos registros com esses filtros. Experimente outra coleção ou um intervalo maior de anos."
+
+#: report
+msgid "unmatched journal or issue"
+msgstr "periódico ou fascículo não encontrado"
+
+#: report
+msgid "URL Error"
+msgstr "Erro de URL"
+
+#: report
+msgid "XML Error"
+msgstr "Erro de XML"
+
+#: report
+msgid "Not public"
+msgstr "Não público"
 
 #~ msgid "Data with language"
 #~ msgstr "Dados com Idioma"
