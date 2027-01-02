@@ -55,11 +55,11 @@ class EditorialBoardBaseTest(TestCase):
             journal=journal or self.journal,
             manual_given_names="Ana",
             manual_last_name=last_name,
-            researcher=NewResearcher.objects.create(
-                given_names="Ana", last_name=last_name
-            )
-            if researcher
-            else None,
+            researcher=(
+                NewResearcher.objects.create(given_names="Ana", last_name=last_name)
+                if researcher
+                else None
+            ),
         )
         if role:
             RoleEditorialBoard.objects.create(editorial_board=member, role=self.role)
@@ -310,7 +310,9 @@ class JournalAccessTest(EditorialBoardBaseTest):
                 for view in ("edit", "history", "usage", "inspect"):
                     denied = self.client.get(self.url(model, view, self.other.pk))
                     self.assertRedirects(denied, home, fetch_redirect_response=False)
-        denied = self.client.get(self.url(JournalProxyAdminOnly, "edit", self.journal.pk))
+        denied = self.client.get(
+            self.url(JournalProxyAdminOnly, "edit", self.journal.pk)
+        )
         self.assertRedirects(denied, home, fetch_redirect_response=False)
 
         member = self.add_member(journal=self.other)
@@ -319,7 +321,9 @@ class JournalAccessTest(EditorialBoardBaseTest):
             self.assertRedirects(denied, home, fetch_redirect_response=False)
         self.assertTrue(EditorialBoardMember.objects.filter(pk=member.pk).exists())
         policy = policy_registry.get_by_type(EditorialBoardMember)
-        self.assertFalse(policy.user_has_permission_for_instance(user, "delete", member))
+        self.assertFalse(
+            policy.user_has_permission_for_instance(user, "delete", member)
+        )
 
         response = self.client.get(self.url(JournalProxyEditor, "list"))
         self.assertContains(response, "Revista A")
@@ -342,9 +346,18 @@ class JournalAccessTest(EditorialBoardBaseTest):
 
     def test_superuser_opens_every_form_and_listing(self):
         self.client.force_login(self.admin)
-        for model in (*self.forms, JournalProxyAdminOnly, Journal, SciELOJournal, EditorialBoardMember, EditorialBoardHTML):
+        for model in (
+            *self.forms,
+            JournalProxyAdminOnly,
+            Journal,
+            SciELOJournal,
+            EditorialBoardMember,
+            EditorialBoardHTML,
+        ):
             with self.subTest(model=model.__name__):
-                self.assertEqual(200, self.client.get(self.url(model, "list")).status_code)
+                self.assertEqual(
+                    200, self.client.get(self.url(model, "list")).status_code
+                )
         for model in (*self.forms, JournalProxyAdminOnly, Journal):
             with self.subTest(model=model.__name__):
                 self.assertEqual(
@@ -355,7 +368,7 @@ class JournalAccessTest(EditorialBoardBaseTest):
     def test_menu_has_one_entry_for_the_journal_forms(self):
         self.client.force_login(self.create_user(COLLECTION_TEAM, collection=self.scl))
         html = self.client.get(self.url(JournalProxyEditor, "list")).content.decode()
-        menu = html[html.index("wagtail-sidebar-props"):]
+        menu = html[html.index("wagtail-sidebar-props") :]
         self.assertIn(self.url(JournalProxyEditor, "list"), menu)
         for model in self.forms[:-1]:
             self.assertNotIn(f'"{self.url(model, "list")}"', menu)
