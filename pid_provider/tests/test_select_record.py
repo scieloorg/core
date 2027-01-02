@@ -1,6 +1,9 @@
-from django.test import TestCase
 from unittest.mock import MagicMock, patch
+
+from django.test import TestCase
+
 from pid_provider.models import select_record
+from pid_provider.query_params import get_article_position
 
 
 class PidProviderXMLSelectRecordTests(TestCase):
@@ -45,7 +48,9 @@ class PidProviderXMLSelectRecordTests(TestCase):
         return xml_adapter
 
     @patch("pid_provider.query_params.get_best_match")
-    def test_select_record_returns_empty_dict_when_no_selection_results(self, mock_get_best_match):
+    def test_select_record_returns_empty_dict_when_no_selection_results(
+        self, mock_get_best_match
+    ):
         """Sem nenhum label/lista, retorna dict vazio e nem chama get_best_match."""
 
         xml_adapter = self._make_xml_adapter()
@@ -75,7 +80,9 @@ class PidProviderXMLSelectRecordTests(TestCase):
         mock_get_best_match.assert_not_called()
 
     @patch("pid_provider.query_params.get_best_match")
-    def test_select_record_uses_matched_list_as_is_no_double_slice(self, mock_get_best_match):
+    def test_select_record_uses_matched_list_as_is_no_double_slice(
+        self, mock_get_best_match
+    ):
         """
         CORRIGIDO: matched_items agora usa a lista "matched" tal como veio de
         get_best_match, sem fatiar de novo -- nenhum item deve se perder.
@@ -96,11 +103,15 @@ class PidProviderXMLSelectRecordTests(TestCase):
         self.assertEqual(result["total_results"], 5)
         self.assertEqual(result["registered"], "ITEM_1")
         # Sem re-fatiamento: os 2 itens de "matched" continuam intactos
-        self.assertEqual(result["matched_items"], {"journal": ["ITEM_2_DATA", "ITEM_3_DATA"]})
+        self.assertEqual(
+            result["matched_items"], {"journal": ["ITEM_2_DATA", "ITEM_3_DATA"]}
+        )
         self.assertNotIn("unmatched_items", result)
 
     @patch("pid_provider.query_params.get_best_match")
-    def test_select_record_single_approved_item_returns_response_without_matched_key(self, mock_get_best_match):
+    def test_select_record_single_approved_item_returns_response_without_matched_key(
+        self, mock_get_best_match
+    ):
         """
         CORRIGIDO: com apenas 1 candidato aprovado, get_best_match não retorna "matched",
         só "registered". Antes isso caía (erroneamente) no branch de unmatched_items;
@@ -124,7 +135,9 @@ class PidProviderXMLSelectRecordTests(TestCase):
         self.assertNotIn("unmatched_items", result)
 
     @patch("pid_provider.query_params.get_best_match")
-    def test_select_record_includes_unmatched_items_alongside_matched(self, mock_get_best_match):
+    def test_select_record_includes_unmatched_items_alongside_matched(
+        self, mock_get_best_match
+    ):
         """Quando há "registered"/"matched" E "unmatched" no mesmo label, ambos aparecem na resposta."""
 
         candidates = self._make_results(4)
@@ -138,7 +151,9 @@ class PidProviderXMLSelectRecordTests(TestCase):
 
         result = select_record(xml_adapter, [("journal", candidates)])
 
-        self.assertEqual(result["matched_items"], {"journal": ["ITEM_2_DATA", "ITEM_3_DATA"]})
+        self.assertEqual(
+            result["matched_items"], {"journal": ["ITEM_2_DATA", "ITEM_3_DATA"]}
+        )
         self.assertEqual(result["unmatched_items"], {"journal": ["ITEM_4_DATA"]})
 
     @patch("pid_provider.query_params.get_best_match")
@@ -165,7 +180,9 @@ class PidProviderXMLSelectRecordTests(TestCase):
         self.assertNotIn("unmatched_items", result)
 
     @patch("pid_provider.query_params.get_best_match")
-    def test_select_record_no_registered_stores_actual_unmatched_list(self, mock_get_best_match):
+    def test_select_record_no_registered_stores_actual_unmatched_list(
+        self, mock_get_best_match
+    ):
         """
         CORRIGIDO: quando get_best_match não retorna "registered" (nenhum candidato
         aprovado) mas retorna "unmatched", unmatched_items[label] agora recebe a lista
@@ -185,7 +202,9 @@ class PidProviderXMLSelectRecordTests(TestCase):
         self.assertEqual(result, {"unmatched_items": {"journal": ["ITEM_X_DATA"]}})
 
     @patch("pid_provider.query_params.get_best_match")
-    def test_select_record_returns_on_first_label_with_registered_ignoring_earlier_unmatched(self, mock_get_best_match):
+    def test_select_record_returns_on_first_label_with_registered_ignoring_earlier_unmatched(
+        self, mock_get_best_match
+    ):
         """
         Ao encontrar o primeiro label com "registered", a função retorna imediatamente --
         o que foi acumulado em unmatched_items para labels anteriores é descartado.
@@ -212,12 +231,17 @@ class PidProviderXMLSelectRecordTests(TestCase):
 
         self.assertEqual(result["total_results"], 3)
         self.assertEqual(result["registered"], "LABEL2_ITEM_1")
-        self.assertEqual(result["matched_items"], {"label2": ["LABEL2_ITEM_2_DATA", "LABEL2_ITEM_3_DATA"]})
+        self.assertEqual(
+            result["matched_items"],
+            {"label2": ["LABEL2_ITEM_2_DATA", "LABEL2_ITEM_3_DATA"]},
+        )
         self.assertNotIn("unmatched_items", result)
         self.assertNotIn("label1", result)
 
     @patch("pid_provider.query_params.get_best_match")
-    def test_select_record_accumulates_actual_unmatched_lists_across_labels_when_none_registered(self, mock_get_best_match):
+    def test_select_record_accumulates_actual_unmatched_lists_across_labels_when_none_registered(
+        self, mock_get_best_match
+    ):
         """
         CORRIGIDO: quando nenhum label produz "registered", a função percorre todos e
         retorna {"unmatched_items": unmatched_items} ao final, com cada label apontando
@@ -246,12 +270,15 @@ class PidProviderXMLSelectRecordTests(TestCase):
         )
 
     @patch("pid_provider.query_params.get_best_match")
-    def test_select_record_passes_candidates_and_comparison_data_to_get_best_match(self, mock_get_best_match):
+    def test_select_record_passes_candidates_and_comparison_data_to_get_best_match(
+        self, mock_get_best_match
+    ):
         """
         get_best_match deve ser chamado com a lista de candidatos do label
         e os dados já processados via fix_get_data_to_compare -- que é
         get_data_to_compare() ACRESCIDO de "body_fragment_fingerprint",
-        "surnames" e "pid_v2" (não o retorno cru de get_data_to_compare()).
+        "surnames", "pid_v2" e "position" (não o retorno cru de
+        get_data_to_compare()).
         """
 
         candidates = self._make_results(1)
@@ -273,5 +300,6 @@ class PidProviderXMLSelectRecordTests(TestCase):
                 "body_fragment_fingerprint": "fingerprint-fake",
                 "surnames": "Silva Souza",
                 "pid_v2": "V2-1",
+                "position": get_article_position(xml_adapter),
             },
         )

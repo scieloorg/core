@@ -6,6 +6,7 @@ from django.utils.translation import gettext_lazy as _
 
 from core.utils.similarity import how_similar
 from pid_provider import exceptions
+from pid_provider.match_review import review_responses
 
 
 def fix_xml_with_pre_data(xml_with_pre):
@@ -41,7 +42,24 @@ def fix_get_data_to_compare(xml_adapter):
     data["body_fragment_fingerprint"] = xml_with_pre.body_fragment_fingerprint
     data["surnames"] = xml_with_pre.surnames
     data["pid_v2"] = xml_with_pre.v2
+    data["position"] = get_article_position(xml_adapter)
     return data
+
+
+def get_article_position(xml_adapter):
+    """
+    Posição do artigo: fascículo e localização nele, normalizados como em PidProviderXML
+    (ver PidProviderXML._add_issue). Não entra na nota: é usado para rever o
+    candidato reprovado (ver match_review.is_same_position_in_issue).
+    """
+    return {
+        "pub_year": xml_adapter.pub_year or xml_adapter.article_pub_year,
+        "volume": zero_to_none(xml_adapter.volume),
+        "number": zero_to_none(xml_adapter.number),
+        "suppl": xml_adapter.suppl,
+        "elocation_id": xml_adapter.elocation_id,
+        "fpage": xml_adapter.fpage,
+    }
 
 
 def fix_get_article_data(xml_with_pre, max_length=300):
@@ -160,7 +178,7 @@ def compare_items(label, registered, input_data):
     """
     if input_data == registered:
         score = 1
-    elif label.startswith("z_") or 'finger' in label:
+    elif label.startswith("z_") or "finger" in label:
         score = 0
     elif isinstance(registered, list):
         if label == "pid_v2":
@@ -209,11 +227,11 @@ def zero_to_none(data):
 class QueryBuilderPidProviderXML:
     """
     Construtor de queries para busca de PidProviderXML.
-    
+
     Centraliza toda a lógica de construção de queries complexas
     para buscar documentos por múltiplos critérios.
     """
-    
+
     def __init__(self, xml_adapter):
         """
         Inicializa o construtor de queries obtendo os dados do adaptador.
@@ -282,7 +300,7 @@ class QueryBuilderPidProviderXML:
             pkg_names.add(self.xml_adapter.sps_pkg_name)
         pkg_names.update(self.xml_adapter.xml_with_pre.deprecated_sps_pkg_name_list)
         return {item for item in pkg_names if item}
-    
+
     def validate_input_data(self):
         """
         Garante que o XML de entrada tem parâmetros suficientes para
@@ -309,7 +327,7 @@ class QueryBuilderPidProviderXML:
         items = list(self.article_location_params.values())
         if any(items):
             return
-        article_titles = (self.xml_with_pre_data.get("article_titles") or [])
+        article_titles = self.xml_with_pre_data.get("article_titles") or []
         article_titles = [x for x in article_titles if x]
         items = [
             article_titles,
@@ -323,7 +341,7 @@ class QueryBuilderPidProviderXML:
         raise exceptions.NotEnoughParametersToGetPidProviderXMLError()
 
     # ========== Queries Construídas ==========
-    
+
     @property
     def identifier_queries(self):
         """
@@ -395,22 +413,22 @@ class QueryBuilderPidProviderXML:
         q = Q()
         issn_electronic = self.adapter_data.get("issn_electronic")
         issn_print = self.adapter_data.get("issn_print")
-        
+
         if not issn_electronic and not issn_print:
             raise exceptions.RequiredISSNErrorToGetPidProviderXMLError(
                 _("Required Print or Electronic ISSN to identify XML {}").format(
                     self.xml_adapter.pkg_name,
                 )
             )
-        
+
         if issn_electronic:
             q |= Q(issn_electronic=issn_electronic)
-        
+
         if issn_print:
             q |= Q(issn_print=issn_print)
-        
+
         return q
-           
+
     @property
     def issue_params(self):
         """
@@ -479,11 +497,14 @@ class QueryBuilderPidProviderXML:
         z_collab = self.adapter_data.get("z_collab")
         z_links = self.adapter_data.get("z_links")
 
-        return Q(
-            z_surnames=z_surnames,
-            z_collab=z_collab,
-            z_links=z_links,
-        ) & self.partial_body_query
+        return (
+            Q(
+                z_surnames=z_surnames,
+                z_collab=z_collab,
+                z_links=z_links,
+            )
+            & self.partial_body_query
+        )
 
     def get_article_data_query(self, issue, flexible):
         """
@@ -519,10 +540,7 @@ class QueryBuilderPidProviderXML:
             depois que seu conteúdo textual mudou.
         """
         if issue:
-            q = (
-                Q(**self.issue_params) & 
-                Q(**self.article_location_params)
-            )
+            q = Q(**self.issue_params) & Q(**self.article_location_params)
             if flexible:
                 return q
             return self.article_data_query & q
@@ -538,6 +556,23 @@ class QueryBuilderPidProviderXML:
         if flexible:
             return q & Q(**self.article_location_params)
         return q & self.article_data_query
+
+
+def get_sorted_results(responses, items):
+    """
+    Ordena os candidatos do mais para o menos similar. No empate, vem antes o
+    atualizado por último e, em seguida, o de maior id.
+
+    Retorna lista de (nota, data de atualização, id do candidato)
+    """
+    return sorted(
+        (
+            (response["percentual_score"], items[item_id].updated.isoformat(), item_id)
+            for item_id, response in responses.items()
+        ),
+        reverse=True,
+    )
+
 
 def get_best_match(results, xml_adapter_data):
     """
@@ -578,17 +613,13 @@ def get_best_match(results, xml_adapter_data):
         excluindo o próprio "registered".
     """
     detail = {}
-    found = []
-    items = {}
-    responses = {}
     min_rate = settings.PID_PROVIDER_MIN_RATE
-    for item in results:
-        item_data = item.data_to_compare
-        response = compare(item_data, xml_adapter_data)
-        items[item.id] = item
-        responses[item.id] = response
-        found.append((response["percentual_score"], item.updated.isoformat(), item.id))
-    found = sorted(found, reverse=True)
+    items = {item.id: item for item in results}
+    responses = {
+        item.id: compare(item.data_to_compare, xml_adapter_data) for item in results
+    }
+    responses = review_responses(responses, items, xml_adapter_data, min_rate)
+    found = get_sorted_results(responses, items)
 
     def get_item_data(item_id):
         # item.data consulta o banco: obtido somente para os itens
