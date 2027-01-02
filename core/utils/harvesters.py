@@ -458,9 +458,7 @@ class OPACHarvester(HarvestErrorsMixin, ResumableHarvestMixin):
                 return
             page = self.failed_pages[0]
             try:
-                response = self._fetch_page(
-                    page, max(self.timeout, self.RETRY_TIMEOUT)
-                )
+                response = self._fetch_page(page, max(self.timeout, self.RETRY_TIMEOUT))
             except SoftTimeLimitExceeded:
                 raise
             except Exception as e:
