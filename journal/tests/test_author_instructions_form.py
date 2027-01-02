@@ -41,7 +41,9 @@ class AuthorInstructionsDisplayTest(AuthorInstructionsBaseTest):
     def shown(self):
         self.in_scl.refresh_from_db()
         context = author_instructions_section.get_context(self.in_scl, "pt-br")
-        return bool(context["accepted_document_types"]), bool(context["instructions_html"])
+        return bool(context["accepted_document_types"]), bool(
+            context["instructions_html"]
+        )
 
     def test_a_topic_does_not_replace_the_page_before_the_choice(self):
         self.add_html()
@@ -118,9 +120,9 @@ class AuthorInstructionsFormTest(AuthorInstructionsBaseTest):
     def new_topic(self, language=True, text="Artigo original"):
         return {
             "accepted_document_types-TOTAL_FORMS": "1",
-            "accepted_document_types-0-language": '{"pk": %d}' % self.pt.pk
-            if language
-            else "null",
+            "accepted_document_types-0-language": (
+                '{"pk": %d}' % self.pt.pk if language else "null"
+            ),
             "accepted_document_types-0-rich_text": '{"entityMap": {}, "blocks": [{"key": "a", "text": "%s", "type": "unstyled", "depth": 0, "inlineStyleRanges": [], "entityRanges": []}]}'
             % text,
             "accepted_document_types-0-ORDER": "1",
