@@ -29,20 +29,21 @@ ATENÇÃO: ajuste o caminho de import abaixo (`pid_provider.query_params`)
 para o módulo real onde essas classes/funções estão definidas no projeto,
 caso seja diferente.
 """
+
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from django.test import SimpleTestCase
 from django.db.models import Q
+from django.test import SimpleTestCase
 
 from pid_provider import exceptions
 from pid_provider.query_params import (
     QueryBuilderPidProviderXML,
     compare,
     compare_items,
-    compare_pid_v2,
     compare_lists,
+    compare_pid_v2,
     fix_get_data_to_compare,
     fix_xml_with_pre_data,
     get_score,
@@ -485,9 +486,7 @@ class PartialBodyQueryTests(SimpleTestCase):
             body_fragment_fingerprint="hash-fragmento-corpo",
         )
         qbuilder = QueryBuilderPidProviderXML(adapter)
-        expected = Q(
-            z_partial_body__in={"hash-legado", "hash-fragmento-corpo"}
-        )
+        expected = Q(z_partial_body__in={"hash-legado", "hash-fragmento-corpo"})
         self.assertDictEqual(
             dict(qbuilder.partial_body_query.children),
             dict(expected.children),
@@ -526,9 +525,7 @@ class PartialBodyQueryTests(SimpleTestCase):
         )
         qbuilder = QueryBuilderPidProviderXML(adapter)
 
-        expected = Q(
-            z_partial_body__in={"hash-legado", "hash-fragmento-corpo"}
-        )
+        expected = Q(z_partial_body__in={"hash-legado", "hash-fragmento-corpo"})
         self.assertDictEqual(
             dict(qbuilder.partial_body_query.children),
             dict(expected.children),
@@ -595,7 +592,9 @@ class ArticleDataQueryTests(SimpleTestCase):
 class GetArticleDataQueryTests(SimpleTestCase):
     """Método usado em select_records (models.py)."""
 
-    def test_issue_true_flexible_false_combines_article_data_issue_and_location_params(self):
+    def test_issue_true_flexible_false_combines_article_data_issue_and_location_params(
+        self,
+    ):
         adapter = make_xml_adapter(
             data={
                 "z_surnames": "Silva",
@@ -649,14 +648,17 @@ class GetArticleDataQueryTests(SimpleTestCase):
         )
         qbuilder = QueryBuilderPidProviderXML(adapter)
         result = qbuilder.get_article_data_query(issue=False, flexible=False)
-        expected = Q(
-            volume__isnull=True,
-            number__isnull=True,
-            suppl__isnull=True,
-            elocation_id__isnull=True,
-            fpage__isnull=True,
-            lpage__isnull=True,
-        ) & qbuilder.article_data_query
+        expected = (
+            Q(
+                volume__isnull=True,
+                number__isnull=True,
+                suppl__isnull=True,
+                elocation_id__isnull=True,
+                fpage__isnull=True,
+                lpage__isnull=True,
+            )
+            & qbuilder.article_data_query
+        )
         self.assertEqual(result, expected)
 
     def test_issue_false_flexible_true_drops_article_data_query(self):
@@ -917,7 +919,9 @@ class CompareTests(SimpleTestCase):
         ZeroDivisionError.
         """
         result = compare({}, {"z_surnames": "Silva"})
-        self.assertEqual(result, {"items": [], "total_score": 0.0, "percentual_score": 0.0})
+        self.assertEqual(
+            result, {"items": [], "total_score": 0.0, "percentual_score": 0.0}
+        )
 
     def test_all_fields_falsy_on_both_sides_returns_zero_percentual_score(self):
         """
@@ -970,19 +974,21 @@ class ComparePidV2Tests(SimpleTestCase):
 
     def test_zero_when_input_is_not_registered(self):
         # pid v2 é identificador: sem similaridade parcial
-        self.assertEqual(
-            compare_pid_v2(self.REGISTERED, "S0103-65642009000300004"), 0
-        )
+        self.assertEqual(compare_pid_v2(self.REGISTERED, "S0103-65642009000300004"), 0)
 
     def test_compare_items_uses_compare_pid_v2_for_pid_v2_list(self):
         result = compare_items("pid_v2", self.REGISTERED, "S1678-51772009000300003")
         self.assertEqual(result, {"label": "pid_v2", "score": 1})
 
     @patch("pid_provider.query_params.compare_lists")
-    def test_compare_items_does_not_use_compare_lists_for_pid_v2(self, mock_compare_lists):
+    def test_compare_items_does_not_use_compare_lists_for_pid_v2(
+        self, mock_compare_lists
+    ):
         compare_items("pid_v2", self.REGISTERED, "S1678-51772009000300003")
         mock_compare_lists.assert_not_called()
 
     def test_compare_items_keeps_string_comparison_for_single_pid_v2(self):
-        result = compare_items("pid_v2", "S0103-65642009000300003", "S0103-65642009000300003")
+        result = compare_items(
+            "pid_v2", "S0103-65642009000300003", "S0103-65642009000300003"
+        )
         self.assertEqual(result["score"], 1)
