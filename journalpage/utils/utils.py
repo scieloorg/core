@@ -1,11 +1,14 @@
-from journal.models import Journal
 from django.shortcuts import render
+
+from journal.models import Journal
+
 
 def get_journal_by_acronyms(journal_acron, acron_collection):
     return Journal.objects.get(
         scielojournal__journal_acron=journal_acron,
         scielojournal__collection__acron3=acron_collection,
     )
+
 
 def find_most_recent_journal(journal):
     # TODO
@@ -29,7 +32,9 @@ def render_journal_page_with_latest_context(self, request, journal, page, contex
     context = {
         "journal": journal,
         "most_recent_journal": most_recent_journal,
-        "acron_collection": most_recent_journal.scielojournal_set.all()[0].collection.acron3,
+        "acron_collection": most_recent_journal.scielojournal_set.all()[
+            0
+        ].collection.acron3,
         "acron_journal": most_recent_journal.scielojournal_set.all()[0].journal_acron,
         "page": page,
         "translation": context["available_translations"],
