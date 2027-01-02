@@ -159,10 +159,7 @@ class TestFromPidProvider(unittest.TestCase):
 
         with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX:
             (
-                MockPPX.objects.filter.return_value
-                .order_by.return_value
-                .values.return_value
-                .distinct.return_value
+                MockPPX.objects.filter.return_value.order_by.return_value.values.return_value.distinct.return_value
             ) = FakeValuesQuerySet(items)
 
             result = list(builder.from_pid_provider())
@@ -172,14 +169,12 @@ class TestFromPidProvider(unittest.TestCase):
     def test_default_proc_status_used_when_not_provided(self):
         builder = make_builder()
 
-        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, \
-             patch(f"{MODULE_PATH}.pid_provider_choices") as MockChoices:
+        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, patch(
+            f"{MODULE_PATH}.pid_provider_choices"
+        ) as MockChoices:
             MockChoices.PPXML_STATUS_TODO = "todo"
             (
-                MockPPX.objects.filter.return_value
-                .order_by.return_value
-                .values.return_value
-                .distinct.return_value
+                MockPPX.objects.filter.return_value.order_by.return_value.values.return_value.distinct.return_value
             ) = FakeValuesQuerySet([])
 
             list(builder.from_pid_provider())
@@ -192,10 +187,7 @@ class TestFromPidProvider(unittest.TestCase):
 
         with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX:
             (
-                MockPPX.objects.filter.return_value
-                .order_by.return_value
-                .values.return_value
-                .distinct.return_value
+                MockPPX.objects.filter.return_value.order_by.return_value.values.return_value.distinct.return_value
             ) = FakeValuesQuerySet([])
 
             list(builder.from_pid_provider(proc_status_list=["custom"]))
@@ -213,10 +205,7 @@ class TestFromPidProvider(unittest.TestCase):
 
         with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX:
             (
-                MockPPX.objects.filter.return_value
-                .order_by.return_value
-                .values.return_value
-                .distinct.return_value
+                MockPPX.objects.filter.return_value.order_by.return_value.values.return_value.distinct.return_value
             ) = FakeValuesQuerySet([])
 
             list(builder.from_pid_provider())
@@ -235,13 +224,11 @@ class TestFromPidProvider(unittest.TestCase):
         """
         builder = make_builder()
 
-        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, \
-             patch(f"{MODULE_PATH}.SciELOJournal") as MockSciELOJournal:
+        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, patch(
+            f"{MODULE_PATH}.SciELOJournal"
+        ) as MockSciELOJournal:
             (
-                MockPPX.objects.filter.return_value
-                .order_by.return_value
-                .values.return_value
-                .distinct.return_value
+                MockPPX.objects.filter.return_value.order_by.return_value.values.return_value.distinct.return_value
             ) = FakeValuesQuerySet([])
 
             list(builder.from_pid_provider())
@@ -253,17 +240,15 @@ class TestFromPidProvider(unittest.TestCase):
     def test_collection_acron_list_alone_queries_scielojournal(self):
         builder = make_builder(collection_acron_list=["scl"])
 
-        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, \
-             patch(f"{MODULE_PATH}.SciELOJournal") as MockSciELOJournal:
+        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, patch(
+            f"{MODULE_PATH}.SciELOJournal"
+        ) as MockSciELOJournal:
             sj_mock = MockSciELOJournal.objects.select_related.return_value
             sj_mock.filter.return_value.values_list.return_value.distinct.return_value = [
                 ("1234-5678", "8765-4321"),
             ]
             (
-                MockPPX.objects.filter.return_value
-                .order_by.return_value
-                .values.return_value
-                .distinct.return_value
+                MockPPX.objects.filter.return_value.order_by.return_value.values.return_value.distinct.return_value
             ) = FakeValuesQuerySet([{"pp_xml_id": 1}])
 
             result = list(builder.from_pid_provider())
@@ -274,17 +259,15 @@ class TestFromPidProvider(unittest.TestCase):
     def test_journal_acron_list_alone_queries_scielojournal(self):
         builder = make_builder(journal_acron_list=["abc"])
 
-        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, \
-             patch(f"{MODULE_PATH}.SciELOJournal") as MockSciELOJournal:
+        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, patch(
+            f"{MODULE_PATH}.SciELOJournal"
+        ) as MockSciELOJournal:
             sj_mock = MockSciELOJournal.objects.select_related.return_value
             sj_mock.filter.return_value.values_list.return_value.distinct.return_value = [
                 ("1234-5678", None),
             ]
             (
-                MockPPX.objects.filter.return_value
-                .order_by.return_value
-                .values.return_value
-                .distinct.return_value
+                MockPPX.objects.filter.return_value.order_by.return_value.values.return_value.distinct.return_value
             ) = FakeValuesQuerySet([])
 
             list(builder.from_pid_provider())
@@ -296,15 +279,15 @@ class TestFromPidProvider(unittest.TestCase):
             collection_acron_list=["scl"], journal_acron_list=["abc"]
         )
 
-        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, \
-             patch(f"{MODULE_PATH}.SciELOJournal") as MockSciELOJournal:
+        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, patch(
+            f"{MODULE_PATH}.SciELOJournal"
+        ) as MockSciELOJournal:
             sj_mock = MockSciELOJournal.objects.select_related.return_value
-            sj_mock.filter.return_value.values_list.return_value.distinct.return_value = []
+            sj_mock.filter.return_value.values_list.return_value.distinct.return_value = (
+                []
+            )
             (
-                MockPPX.objects.filter.return_value
-                .order_by.return_value
-                .values.return_value
-                .distinct.return_value
+                MockPPX.objects.filter.return_value.order_by.return_value.values.return_value.distinct.return_value
             ) = FakeValuesQuerySet([])
 
             list(builder.from_pid_provider())
@@ -316,8 +299,9 @@ class TestFromPidProvider(unittest.TestCase):
     def test_issn_list_filters_out_falsy_values(self):
         builder = make_builder(journal_acron_list=["abc"])
 
-        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, \
-             patch(f"{MODULE_PATH}.SciELOJournal") as MockSciELOJournal:
+        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, patch(
+            f"{MODULE_PATH}.SciELOJournal"
+        ) as MockSciELOJournal:
             sj_mock = MockSciELOJournal.objects.select_related.return_value
             # Um periódico só com issn_print, outro só com issn_electronic,
             # outro com ambos nulos (deve ser ignorado).
@@ -327,10 +311,7 @@ class TestFromPidProvider(unittest.TestCase):
                 (None, None),
             ]
             (
-                MockPPX.objects.filter.return_value
-                .order_by.return_value
-                .values.return_value
-                .distinct.return_value
+                MockPPX.objects.filter.return_value.order_by.return_value.values.return_value.distinct.return_value
             ) = FakeValuesQuerySet([])
 
             list(builder.from_pid_provider())
@@ -350,15 +331,15 @@ class TestFromPidProvider(unittest.TestCase):
         """
         builder = make_builder(journal_acron_list=["nao-existe"])
 
-        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, \
-             patch(f"{MODULE_PATH}.SciELOJournal") as MockSciELOJournal:
+        with patch(f"{MODULE_PATH}.PidProviderXML") as MockPPX, patch(
+            f"{MODULE_PATH}.SciELOJournal"
+        ) as MockSciELOJournal:
             sj_mock = MockSciELOJournal.objects.select_related.return_value
-            sj_mock.filter.return_value.values_list.return_value.distinct.return_value = []
+            sj_mock.filter.return_value.values_list.return_value.distinct.return_value = (
+                []
+            )
             (
-                MockPPX.objects.filter.return_value
-                .order_by.return_value
-                .values.return_value
-                .distinct.return_value
+                MockPPX.objects.filter.return_value.order_by.return_value.values.return_value.distinct.return_value
             ) = FakeValuesQuerySet([])
 
             list(builder.from_pid_provider())
@@ -498,12 +479,13 @@ class TestFromArticleSource(unittest.TestCase):
         builder = make_builder(from_date="d1", until_date="d2", force_update=False)
         items = [{"article_source_id": 10}, {"article_source_id": 20}]
 
-        with patch(f"{MODULE_PATH}.ArticleSource") as MockArticleSource, \
-             patch(f"{MODULE_PATH}.pid_provider_choices") as MockChoices:
+        with patch(f"{MODULE_PATH}.ArticleSource") as MockArticleSource, patch(
+            f"{MODULE_PATH}.pid_provider_choices"
+        ) as MockChoices:
             MockChoices.PPXML_STATUS_TO_CREATE_OR_UPDATE_ARTICLE_SOURCE = "to_create"
-            (
-                MockArticleSource.objects.filter.return_value.values.return_value
-            ) = FakeValuesQuerySet(items)
+            (MockArticleSource.objects.filter.return_value.values.return_value) = (
+                FakeValuesQuerySet(items)
+            )
 
             result = list(
                 builder.from_article_source(article_source_status_list=["pending"])
@@ -515,9 +497,9 @@ class TestFromArticleSource(unittest.TestCase):
         builder = make_builder(force_update=True)
 
         with patch(f"{MODULE_PATH}.ArticleSource") as MockArticleSource:
-            (
-                MockArticleSource.objects.filter.return_value.values.return_value
-            ) = FakeValuesQuerySet([])
+            (MockArticleSource.objects.filter.return_value.values.return_value) = (
+                FakeValuesQuerySet([])
+            )
 
             list(builder.from_article_source())
 
@@ -570,7 +552,8 @@ class TestFromHarvest(unittest.TestCase):
         with patch(f"{MODULE_PATH}.Collection") as MockCollection:
             MockCollection.objects.count.return_value = 5
             MockCollection.objects.values_list.return_value.distinct.return_value = [
-                "scl", "mex"
+                "scl",
+                "mex",
             ]
             with patch.object(
                 builder, "_build_harvesters", return_value=[]
@@ -599,19 +582,24 @@ class TestFromHarvest(unittest.TestCase):
             ):
                 result = list(builder.from_harvest())
 
-        self.assertEqual(result, [{
-            "xml_url": "http://x/y.xml",
-            "collection_acron": "scl",
-            "pid": "S123",
-            "source_date": "2024-01-01",
-            "is_public": True,
-            "document": {
-                "url": "http://x/y.xml",
-                "pid_v2": "S123",
-                "processing_date": "2024-01-01",
-                "is_public": True,
-            },
-        }])
+        self.assertEqual(
+            result,
+            [
+                {
+                    "xml_url": "http://x/y.xml",
+                    "collection_acron": "scl",
+                    "pid": "S123",
+                    "source_date": "2024-01-01",
+                    "is_public": True,
+                    "document": {
+                        "url": "http://x/y.xml",
+                        "pid_v2": "S123",
+                        "processing_date": "2024-01-01",
+                        "is_public": True,
+                    },
+                }
+            ],
+        )
 
     def test_uses_origin_date_when_processing_date_absent(self):
         builder = make_builder(collection_acron_list=["scl"])
@@ -648,8 +636,12 @@ class TestBuildHarvesters(unittest.TestCase):
             result = list(builder._build_harvesters("scl"))
 
         MockOPACHarvester.assert_called_once_with(
-            "https://www.scielo.br", "scl", from_date="a", until_date="b",
-            limit=10, timeout=30,
+            "https://www.scielo.br",
+            "scl",
+            from_date="a",
+            until_date="b",
+            limit=10,
+            timeout=30,
         )
         self.assertEqual(result, [MockOPACHarvester.return_value])
 
@@ -665,8 +657,9 @@ class TestBuildHarvesters(unittest.TestCase):
     def test_opac_url_applies_to_any_collection(self):
         builder = make_builder(opac_url="https://www.scielo.org.mx")
 
-        with patch(f"{MODULE_PATH}.OPACHarvester") as MockOPACHarvester, \
-             patch(f"{MODULE_PATH}.AMHarvester") as MockAMHarvester:
+        with patch(f"{MODULE_PATH}.OPACHarvester") as MockOPACHarvester, patch(
+            f"{MODULE_PATH}.AMHarvester"
+        ) as MockAMHarvester:
             list(builder._build_harvesters("mex"))
 
         MockOPACHarvester.assert_called_once_with("https://www.scielo.org.mx", "mex")
@@ -699,8 +692,9 @@ class TestBuildHarvesters(unittest.TestCase):
     def test_non_scl_collection_uses_am_harvester(self):
         builder = make_builder(from_date="a", until_date="b", limit=5, timeout=15)
 
-        with patch(f"{MODULE_PATH}.AMHarvester") as MockAMHarvester, \
-             patch(f"{MODULE_PATH}.SciELOJournal") as MockSciELOJournal:
+        with patch(f"{MODULE_PATH}.AMHarvester") as MockAMHarvester, patch(
+            f"{MODULE_PATH}.SciELOJournal"
+        ) as MockSciELOJournal:
             result = list(builder._build_harvesters("mex"))
 
         MockAMHarvester.assert_called_once_with(
@@ -721,13 +715,11 @@ class TestBuildHarvesters(unittest.TestCase):
     def test_articlemeta_builds_harvester_per_issn_scielo(self):
         builder = make_builder(journal_acron_list=["abc", "def"])
 
-        with patch(f"{MODULE_PATH}.AMHarvester") as MockAMHarvester, \
-             patch(f"{MODULE_PATH}.SciELOJournal") as MockSciELOJournal:
+        with patch(f"{MODULE_PATH}.AMHarvester") as MockAMHarvester, patch(
+            f"{MODULE_PATH}.SciELOJournal"
+        ) as MockSciELOJournal:
             (
-                MockSciELOJournal.objects.filter.return_value
-                .exclude.return_value
-                .values_list.return_value
-                .distinct.return_value
+                MockSciELOJournal.objects.filter.return_value.exclude.return_value.values_list.return_value.distinct.return_value
             ) = ["1234-5678", "8765-4321"]
             result = list(builder._build_harvesters("mex"))
 
@@ -830,20 +822,33 @@ class TestOPACHarvester(unittest.TestCase):
 
     def test_is_public(self):
         documents, _ = self.harvest(
-            [{"pages": 1, "documents": [
-                self.make_item("aid1", is_public=False),
-                # v1: status
-                {k: v for k, v in self.make_item("aid2", status=True).items()
-                 if k != "is_public"},
-            ]}]
+            [
+                {
+                    "pages": 1,
+                    "documents": [
+                        self.make_item("aid1", is_public=False),
+                        # v1: status
+                        {
+                            k: v
+                            for k, v in self.make_item("aid2", status=True).items()
+                            if k != "is_public"
+                        },
+                    ],
+                }
+            ]
         )
         self.assertEqual([d["is_public"] for d in documents], [False, True])
 
     def test_invalid_date_is_ignored(self):
         documents, _ = self.harvest(
-            [{"pages": 1, "documents": [
-                self.make_item("aid1", created=None, updated="invalid")
-            ]}]
+            [
+                {
+                    "pages": 1,
+                    "documents": [
+                        self.make_item("aid1", created=None, updated="invalid")
+                    ],
+                }
+            ]
         )
         self.assertIsNone(documents[0]["origin_date"])
         self.assertIsNone(documents[0]["updated"])
@@ -864,7 +869,6 @@ class TestOPACHarvester(unittest.TestCase):
                 result = list(builder.from_harvest())
 
         self.assertEqual(result[0]["source_date"], "2024-01-31T10:30:15.654000")
-
 
     # -------------------------------------------------------------------
     # problemas registrados sem interromper a coleta
@@ -946,9 +950,15 @@ class TestOPACHarvester(unittest.TestCase):
 
     def test_invalid_document_is_registered(self):
         harvester, documents, _ = self.harvest_with_errors(
-            [{"pages": 1, "documents": [
-                self.make_item("aid1"), self.make_item("", journal_acronym="abc")
-            ]}]
+            [
+                {
+                    "pages": 1,
+                    "documents": [
+                        self.make_item("aid1"),
+                        self.make_item("", journal_acronym="abc"),
+                    ],
+                }
+            ]
         )
         self.assertEqual([d["pid_v3"] for d in documents], ["aid1"])
         self.assertEqual(len(harvester.errors), 1)
@@ -976,9 +986,7 @@ class TestAMHarvester(unittest.TestCase):
         from core.utils.harvesters import AMHarvester
 
         on_error = MagicMock()
-        harvester = AMHarvester(
-            "article", "mex", limit=2, on_error=on_error, **kwargs
-        )
+        harvester = AMHarvester("article", "mex", limit=2, on_error=on_error, **kwargs)
         with patch(
             f"{self.HARVESTER_PATH}.fetch_data", side_effect=responses
         ) as mock_fetch:
@@ -1010,12 +1018,13 @@ class TestAMHarvester(unittest.TestCase):
 
     def test_document_without_pid_is_registered(self):
         harvester, documents, _, _ = self.harvest(
-            [{"objects": [{"code": "S1"}, {"processing_date": "2024-01-01"}]},
-             {"objects": []}]
+            [
+                {"objects": [{"code": "S1"}, {"processing_date": "2024-01-01"}]},
+                {"objects": []},
+            ]
         )
         self.assertEqual([d["pid_v2"] for d in documents], ["S1"])
         self.assertEqual(len(harvester.errors), 1)
-
 
 
 # =======================================================================
@@ -1025,8 +1034,13 @@ class TestHarvestCheckpoint(unittest.TestCase):
     HARVESTER_PATH = "core.utils.harvesters"
 
     def opac_item(self, aid, updated):
-        return {"aid": aid, "journal_acronym": "abc", "pid_v2": f"S{aid}",
-                "updated": updated, "created": updated}
+        return {
+            "aid": aid,
+            "journal_acronym": "abc",
+            "pid_v2": f"S{aid}",
+            "updated": updated,
+            "created": updated,
+        }
 
     def test_opac_stops_between_pages_and_checkpoint_is_last_complete_page(self):
         from core.utils.harvesters import OPACHarvester
@@ -1034,14 +1048,23 @@ class TestHarvestCheckpoint(unittest.TestCase):
         # para antes da 2a página
         should_stop = MagicMock(side_effect=[False, True])
         harvester = OPACHarvester(
-            "https://www.scielo.br", "scl", until_date="2024-12-31T00:00:00",
+            "https://www.scielo.br",
+            "scl",
+            until_date="2024-12-31T00:00:00",
             should_stop=should_stop,
         )
-        responses = [{"pages": 3, "documents": [
-            self.opac_item("a1", "2024-01-01T00:00:00.000000"),
-            self.opac_item("a2", "2024-01-02T00:00:00.000000"),
-        ]}]
-        with patch(f"{self.HARVESTER_PATH}.fetch_data", side_effect=responses) as mock_fetch:
+        responses = [
+            {
+                "pages": 3,
+                "documents": [
+                    self.opac_item("a1", "2024-01-01T00:00:00.000000"),
+                    self.opac_item("a2", "2024-01-02T00:00:00.000000"),
+                ],
+            }
+        ]
+        with patch(
+            f"{self.HARVESTER_PATH}.fetch_data", side_effect=responses
+        ) as mock_fetch:
             documents = list(harvester.harvest_documents())
 
         self.assertEqual([d["pid_v3"] for d in documents], ["a1", "a2"])
@@ -1085,7 +1108,10 @@ class TestHarvestCheckpoint(unittest.TestCase):
         a = self.opac_item("A", "2024-01-01T10:00:00.000000")
         b = self.opac_item("B", "2024-01-01T10:00:00.000000")
         first = OPACHarvester(
-            "https://www.scielo.br", "scl", limit=1, until_date="2024-12-31T00:00:00",
+            "https://www.scielo.br",
+            "scl",
+            limit=1,
+            until_date="2024-12-31T00:00:00",
             should_stop=MagicMock(side_effect=[False, True]),
         )
         with patch(
@@ -1224,9 +1250,12 @@ class TestHarvestCheckpoint(unittest.TestCase):
         harvester = OPACHarvester("https://www.scielo.br", "scl")
         with patch(
             f"{self.HARVESTER_PATH}.fetch_data",
-            side_effect=[{"pages": 1, "documents": [
-                self.opac_item("a1", "2024-01-01T00:00:00.000000")
-            ]}],
+            side_effect=[
+                {
+                    "pages": 1,
+                    "documents": [self.opac_item("a1", "2024-01-01T00:00:00.000000")],
+                }
+            ],
         ), patch.object(
             OPACHarvester, "_build_document", side_effect=SoftTimeLimitExceeded()
         ):
@@ -1256,9 +1285,12 @@ class TestHarvestCheckpoint(unittest.TestCase):
         harvester = OPACHarvester("https://www.scielo.br", "scl")
         with patch(
             f"{self.HARVESTER_PATH}.fetch_data",
-            side_effect=[{"pages": 1, "documents": [
-                self.opac_item("a1", "2024-01-01T00:00:00.000000")
-            ]}],
+            side_effect=[
+                {
+                    "pages": 1,
+                    "documents": [self.opac_item("a1", "2024-01-01T00:00:00.000000")],
+                }
+            ],
         ):
             list(harvester.harvest_documents())
         self.assertTrue(harvester.done)
@@ -1305,12 +1337,16 @@ class TestHarvestCheckpoint(unittest.TestCase):
     def test_builder_skips_done_harvesters_and_resumes_the_others(self):
         builder = make_builder(
             collection_acron_list=["scl"],
-            checkpoint={"scl|abc": {"done": True}, "scl|def": {"from_date": "2024-01-01"}},
+            checkpoint={
+                "scl|abc": {"done": True},
+                "scl|def": {"from_date": "2024-01-01"},
+            },
         )
         done = self.fake_harvester("abc", [self.doc("S1")])
         pending = self.fake_harvester("def", [self.doc("S2")])
-        with patch(f"{MODULE_PATH}.Collection") as MockCollection, \
-             patch.object(builder, "_build_harvesters", return_value=[done, pending]):
+        with patch(f"{MODULE_PATH}.Collection") as MockCollection, patch.object(
+            builder, "_build_harvesters", return_value=[done, pending]
+        ):
             MockCollection.objects.count.return_value = 5
             result = list(builder.from_harvest())
 
@@ -1326,28 +1362,35 @@ class TestHarvestCheckpoint(unittest.TestCase):
     def test_builder_stops_when_harvester_stops(self):
         builder = make_builder(collection_acron_list=["scl"])
         first = self.fake_harvester(
-            "abc", [self.doc("S1")], stopped=True,
+            "abc",
+            [self.doc("S1")],
+            stopped=True,
             checkpoint={"from_date": "2024-01-01"},
         )
         second = self.fake_harvester("def", [self.doc("S2")])
-        with patch(f"{MODULE_PATH}.Collection") as MockCollection, \
-             patch.object(builder, "_build_harvesters", return_value=[first, second]):
+        with patch(f"{MODULE_PATH}.Collection") as MockCollection, patch.object(
+            builder, "_build_harvesters", return_value=[first, second]
+        ):
             MockCollection.objects.count.return_value = 5
             result = list(builder.from_harvest())
 
         self.assertEqual([r["pid"] for r in result], ["S1"])
         second.harvest_documents.assert_not_called()
         self.assertTrue(builder.stopped)
-        self.assertEqual(builder.get_checkpoint(), {"scl|abc": {"from_date": "2024-01-01"}})
+        self.assertEqual(
+            builder.get_checkpoint(), {"scl|abc": {"from_date": "2024-01-01"}}
+        )
 
     def test_builder_checkpoint_includes_harvester_in_progress(self):
         builder = make_builder(collection_acron_list=["scl"])
         harvester = self.fake_harvester(
-            "abc", [self.doc("S1"), self.doc("S2")],
+            "abc",
+            [self.doc("S1"), self.doc("S2")],
             checkpoint={"from_date": "2024-01-01"},
         )
-        with patch(f"{MODULE_PATH}.Collection") as MockCollection, \
-             patch.object(builder, "_build_harvesters", return_value=[harvester]):
+        with patch(f"{MODULE_PATH}.Collection") as MockCollection, patch.object(
+            builder, "_build_harvesters", return_value=[harvester]
+        ):
             MockCollection.objects.count.return_value = 5
             iterator = builder.from_harvest()
             next(iterator)
